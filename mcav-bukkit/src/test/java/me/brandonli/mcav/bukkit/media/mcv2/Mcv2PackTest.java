@@ -548,7 +548,7 @@ final class Mcv2PackTest {
   @Test
   void shouldRefuseAScreenPassWithoutTheScreenInclude() {
     final byte[] pass = "void main() {}".getBytes(StandardCharsets.UTF_8);
-    assertThrows(IllegalStateException.class, () -> Mcv2Pack.screenCopy(pass, 0));
+    assertThrows(IllegalStateException.class, () -> Mcv2Pack.screenCopy(pass, "mcv2_screen_0.glsl"));
   }
 
   @Test

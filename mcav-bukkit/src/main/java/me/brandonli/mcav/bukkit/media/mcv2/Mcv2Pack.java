@@ -334,11 +334,7 @@ public final class Mcv2Pack {
     return SCREEN_INCLUDE_PREFIX + screen + suffix + GLSL_EXTENSION;
   }
 
-  static String screenCopy(final byte[] source, final int screen) {
-    return screenCopy(source, screenInclude(screen));
-  }
-
-  private static String screenCopy(final byte[] source, final String include) {
+  static String screenCopy(final byte[] source, final String include) {
     final String text = new String(source, StandardCharsets.UTF_8);
     Preconditions.checkState(text.contains(SCREEN_INCLUDE), "A screen's pass must include mcv2_screen.glsl!");
 

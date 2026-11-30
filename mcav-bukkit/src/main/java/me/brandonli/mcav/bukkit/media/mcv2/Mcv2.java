@@ -415,8 +415,7 @@ public final class Mcv2 {
 
     final @Nullable Pending verifying = this.newer;
     final byte[] verifyingPicture = verifying == null ? NO_BYTES : verifying.picture;
-    final byte[] verifyingReference = verifying == null ? NO_BYTES : verifying.predictFrom;
-    final byte[] picture = buffers.spare(keyframeReference, verifyingPicture, verifyingReference);
+    final byte[] picture = buffers.spare(keyframeReference, verifyingPicture);
     final boolean[] before = keyframe ? NO_SPLITS : requireNonNull(this.splitBefore);
     final FrameState frame = new FrameState(
       sourcePixels,
@@ -1985,10 +1984,10 @@ public final class Mcv2 {
     }
 
     @SuppressWarnings("ReferenceEquality") // pictures are pooled buffers told apart by identity, not content
-    private byte[] spare(final byte @Nullable [] reference, final byte[] verifying, final byte[] verifyingReference) {
+    private byte[] spare(final byte @Nullable [] reference, final byte[] verifying) {
       for (int index = 0; index < this.pictures.length - 1; index++) {
         final byte[] picture = this.pictures[index];
-        if (picture != reference && picture != verifying && picture != verifyingReference) {
+        if (picture != reference && picture != verifying) {
           return picture;
         }
       }
