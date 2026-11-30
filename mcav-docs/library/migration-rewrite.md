@@ -58,12 +58,10 @@ calls:
 | `OSUtils` | `OsUtils` |
 | `OSXInstallationStrategy` | `OsxInstallationStrategy` |
 | `URLParseDump` | `UrlParseDump` |
-| `VLCDiscoveryStrategies` | `VlcDiscoveryStrategies` |
 | `VLCInstallationKit` | `VlcInstallationKit` |
 | `VLCInstaller` | `VlcInstaller` |
 | `VLCPlayer` | `VlcPlayer` |
 | `YTDLPInstaller` | `YtdlpInstaller` |
-| `YTDLPParseException` | `YtdlpParseException` |
 | `YTDLPParser` | `YtdlpParser` |
 | `YTDLPParserImpl` | `ExecutableYtdlpParser` |
 | `FFmpegExecutableProvider.getFFmpegPath()` | `getFfmpegPath()` |
@@ -83,14 +81,11 @@ Names that abbreviated a word now spell it out:
 | `AbstractInstaller.writePathToConfig` | `writePathToConfiguration` |
 | `AbstractVideoPlayerCV.MIN_SPEED` | `MINIMUM_SPEED` |
 | `AbstractVideoPlayerCV.MAX_SPEED` | `MAXIMUM_SPEED` |
-| `AbstractVideoPlayerCV.getPositionMillis()` | `getPositionMilliseconds()` |
 | `AudioResampler.MAX_CHANNELS` | `MAXIMUM_CHANNELS` |
 | `BayerDither.*_MAX` | `*_MAXIMUM`, such as `NORMAL_8X8_MAXIMUM` |
 | `DelayedAudioOutput.MAX_QUEUED_MILLIS` | `MAXIMUM_QUEUED_MILLISECONDS` |
 | `DelayedAudioOutput.SILENCE_MILLIS` | `SILENCE_MILLISECONDS` |
 | `DiffusionKernel.MAX_OFFSET` | `MAXIMUM_OFFSET` |
-| `DiffusionKernel.getMaxOffsetX()` | `getMaximumOffsetX()` |
-| `DiffusionKernel.getMaxOffsetY()` | `getMaximumOffsetY()` |
 | `DirectoryProviderDiscoveryStrategy.MAX_VISITED_DIRECTORIES` | `MAXIMUM_VISITED_DIRECTORIES` |
 | `DirectoryProviderDiscoveryStrategy.PLUGIN_ENV_NAME` | `PLUGIN_ENVIRONMENT_NAME` |
 | `FPSFilter` | `FramesPerSecondFilter` |
@@ -357,7 +352,7 @@ The yt-dlp DTOs in `me.brandonli.mcav.json.ytdlp.format` are now immutable value
 spelled out, such as `Format.getAudioExtension()` for `audio_ext`, `getFramesPerSecond()` for `fps`,
 `getApproximateFileSize()` for `filesize_approx`, `isDrmProtected()` for `has_drm`, `UrlParseDump.isLive()` for
 `is_live` and `UrlParseDump.getFileNameAlias()` for `filename`. A value yt-dlp can leave out is an `Optional`, and a
-list is unmodifiable and empty when yt-dlp reports none. `new UrlParseDump()` and field assignment are gone: create
+list is unmodifiable and empty when yt-dlp reports none. `new URLParseDump()` and field assignment are gone: create
 metadata for a source that yt-dlp did not resolve with `UrlParseDump.of(title)`, `UrlParseDump.of(title, description)`
 or `UrlParseDump.of(title, description, duration)`, and parse any other metadata from JSON with Gson. Counts and sizes
 are `long`, and `UrlParseDump.getDuration()` and `getFramesPerSecond()` are `double`.
