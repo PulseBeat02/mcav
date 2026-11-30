@@ -81,6 +81,7 @@ import org.slf4j.LoggerFactory;
  * <p>Every P frame predicts from the last keyframe reconstruction and names that keyframe as its reference.
  * The latest frame still supplies motion-rate history, vector seeds and split history. A P frame over its byte
  * limit becomes a keyframe without P-frame retries; keyframes retry at higher lambda and fall back to mean-color roots.
+ * For a screen without a P slot, {@link #setKeyframesOnly(boolean)} makes every frame a keyframe.
  *
  * <p>Pictures have sides of 1 to {@link Mcv2Decoder#MAXIMUM_DIMENSION} pixels, and an encoded frame takes at most
  * {@link Mcv2Decoder#MAXIMUM_FRAME_BYTES} bytes. A frame that fails its verification stops the encoder for good:
@@ -250,6 +251,7 @@ public final class Mcv2 {
   private long frameBudget;
   private int keyframeLimit;
   private int predictedFrameLimit;
+  private boolean keyframesOnly;
 
   private byte[] verificationPicture;
   private byte @Nullable [] reference;
@@ -455,6 +457,7 @@ public final class Mcv2 {
 
   private boolean isPredictable(final boolean requested, final byte @Nullable [] keyframeReference, final int width, final int height) {
     return (
+      !this.keyframesOnly &&
       !requested &&
       keyframeReference != null &&
       width == this.width &&
@@ -1322,6 +1325,19 @@ public final class Mcv2 {
 
     this.keyframeLimit = keyframeBytes;
     this.predictedFrameLimit = predictedFrameBytes;
+  }
+
+  /**
+   * Sets whether every frame is encoded as a keyframe.
+   *
+   * <p>A screen without a P slot has no page slot that a P frame could go to, so its encoder sends only keyframes.
+   * While this is unset, as it is by default, P frames follow each keyframe.
+   *
+   * @param keyframesOnly whether every frame is a keyframe
+   * @since 1.0.0
+   */
+  public void setKeyframesOnly(final boolean keyframesOnly) {
+    this.keyframesOnly = keyframesOnly;
   }
 
   /**

@@ -25,8 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.ForkJoinPool;
@@ -224,6 +227,26 @@ final class Mcv2Test {
       final byte[] expected = limited.getReference().orElseThrow();
       final byte[] decoded = assertDoesNotThrow(() -> Mcv2Decoder.decode(frame, null, 0));
       assertArrayEquals(expected, decoded);
+    }
+  }
+
+  @Test
+  void shouldSendEveryFrameAsAKeyframeWithoutPSlots() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      encoder.setKeyframesOnly(true);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      final List<Boolean> keyframes = new ArrayList<>();
+      for (int id = 0; id <= PREDICTED_FRAME_COUNT; id++) {
+        Arrays.fill(source, (byte) (id * PREDICTION_COLOR_STEP));
+        encoder.encode(source, ROOT_SIZE, ROOT_SIZE, id);
+        final Optional<Mcv2.Statistics> statistics = encoder.getStatistics();
+        final boolean keyframe = statistics.map(Mcv2.Statistics::isKeyframe).orElse(false);
+        keyframes.add(keyframe);
+      }
+
+      final List<Boolean> expected = Collections.nCopies(PREDICTED_FRAME_COUNT + 1, true);
+      assertEquals(expected, keyframes);
     }
   }
 

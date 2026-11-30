@@ -334,6 +334,14 @@ class ShaderCadenceTest(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(ShaderCheckStarted):
                 self.start_check(*options)
 
+    def test_should_show_each_new_keyframe_on_a_screen_without_p_slots(self) -> None:
+        check: mcv2_tools.ShaderStreamCheck = self.create_stream_check(FakeChain([True, True, True]), 1)
+        frames: list[bytes] = [mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, frame_id, frame_id, {}) for frame_id in range(3)]
+        self.send_frames(check, frames)
+
+        result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+        self.assertEqual((3, 0, 0, 2, 2, 3), result)
+
     def stream_check_result(self, check: mcv2_tools.ShaderStreamCheck) -> tuple[int, int, int, int | None, int | None, int]:
         return (check.decoded, check.skipped, check.wrong, check.key_id, check.last_id, check.renders)
 

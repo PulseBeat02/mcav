@@ -775,7 +775,8 @@ frame once the last keyframe is four seconds old (the screen asks for that one t
 never waits longer than four seconds and one frame, whatever the frame rate. Every other frame is a P frame that
 predicts from the last keyframe and names its id, even across a cut to a completely different picture: there the P frame
 simply uses SOLID, PALETTE and PATTERN leaves like a keyframe would. A P frame that comes out too big for the P bank
-becomes a keyframe instead, as described below.
+becomes a keyframe instead, as described below. A screen without a P slot, such as a single map with the default page
+slots, gets only keyframes, because no slot is left for a P frame.
 
 ### Motion search
 

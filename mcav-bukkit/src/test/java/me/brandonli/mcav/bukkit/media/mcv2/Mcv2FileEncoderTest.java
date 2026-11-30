@@ -130,6 +130,7 @@ final class Mcv2FileEncoderTest {
 
     final Mcv2 alone = new Mcv2(Settings.DEFAULT, ForkJoinPool.commonPool(), 1, Mcv2.Verification.UNVERIFIED);
     alone.setFrameLimit(TransportPages.capacity());
+    alone.setKeyframesOnly(true);
     try (final Mcv2FileEncoder.FrameReader reader = Mcv2FileEncoder.ffmpeg(video, WIDTH, HEIGHT)) {
       final byte[] rgb = new byte[WIDTH * HEIGHT * 3];
       for (int frameNumber = 0; frameNumber < count; frameNumber++) {
@@ -250,6 +251,41 @@ final class Mcv2FileEncoderTest {
 
     final long countedKeyframes = result.getKeyframes();
     assertEquals(keyframes, countedKeyframes, "the keyframes in the stream of three frames");
+  }
+
+  @Test
+  void shouldStoreOnlyKeyframesForAWallWithoutPSlots() throws Exception {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final Mcv2FileEncoder.Result result;
+    try (final Pool budget = new Pool(1)) {
+      result = Mcv2FileEncoder.encode(
+        this.repeating(this.checkerboard(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE), 3),
+        MapLayout.MAP_SIZE,
+        MapLayout.MAP_SIZE,
+        Settings.DEFAULT,
+        budget,
+        output,
+        _ -> {}
+      );
+    }
+
+    final List<Boolean> keyframes = frames(output.toByteArray())
+      .stream()
+      .map(Mcv2Decoder::parse)
+      .map(Mcv2Decoder.Frame::isKeyframe)
+      .toList();
+    assertEquals(List.of(true, true, true), keyframes);
+
+    final long countedKeyframes = result.getKeyframes();
+    assertEquals(3, countedKeyframes);
+
+    final Mcv2 encoder = mock(Mcv2.class);
+    final Pool predictingBudget = mock(Pool.class);
+    when(predictingBudget.encoder(Settings.DEFAULT, Mcv2.Verification.UNVERIFIED)).thenReturn(encoder);
+    final Mcv2FileEncoder.FrameReader none = mock(Mcv2FileEncoder.FrameReader.class);
+    final ByteArrayOutputStream predictingOutput = new ByteArrayOutputStream();
+    Mcv2FileEncoder.encode(none, 4096, 4096, Settings.DEFAULT, predictingBudget, predictingOutput, _ -> {});
+    verify(encoder).setKeyframesOnly(false);
   }
 
   @Test

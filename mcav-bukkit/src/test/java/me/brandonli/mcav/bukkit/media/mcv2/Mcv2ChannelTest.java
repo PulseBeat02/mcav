@@ -1306,6 +1306,36 @@ final class Mcv2ChannelTest {
   }
 
   @Test
+  void shouldSendEveryKeyframeOfAOneSlotWallToTheKeyBank() {
+    final Mcv2Configuration configuration = this.wall(1);
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    channel.update();
+    this.server.runTasks();
+    channel.update();
+    channel.open();
+    this.openViewerLinks(LOADED);
+    final boolean openRequest = channel.takeKeyframeRequest();
+    assertTrue(openRequest, "Opening the viewer link must request a keyframe!");
+
+    for (int id = 0; id < 3; id++) {
+      final OptionalInt sentFrame = channel.send(frame(id, id, Mcv2FrameKind.KEYFRAME));
+      final List<ClientboundMapItemDataPacket> sent = MapPackets.unbundle(this.server.getSentPackets(LOADED).get(id));
+      final List<Integer> expected = List.of(PAGE_MAP, WALL_MAP);
+      final List<Integer> mapIds = sent
+        .stream()
+        .map(packet -> packet.mapId().id())
+        .toList();
+      assertEquals(expected, mapIds);
+
+      final boolean sentSuccessfully = sentFrame.isPresent();
+      assertTrue(sentSuccessfully);
+
+      final boolean keyframeRequested = channel.takeKeyframeRequest();
+      assertFalse(keyframeRequested);
+    }
+  }
+
+  @Test
   void shouldSendNothingToAReceivingViewerOfAFrameWithMorePagesThanSlots() {
     final Mcv2Configuration narrow = Mcv2Configuration.builder()
       .viewers(List.of(LOADED))

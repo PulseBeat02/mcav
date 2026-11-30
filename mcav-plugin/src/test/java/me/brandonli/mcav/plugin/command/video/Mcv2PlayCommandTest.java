@@ -645,7 +645,7 @@ final class Mcv2PlayCommandTest {
     final String toldTold = told.getFirst();
     assertEquals(expected, toldTold);
 
-    final boolean prefixed = told.get(1).startsWith("MCV2 encode finished: 3 frames (1 keyframes) into %s".formatted(output));
+    final boolean prefixed = told.get(1).startsWith("MCV2 encode finished: 3 frames (3 keyframes) into %s".formatted(output));
     assertTrue(prefixed, told.get(1));
     assertTrue(frames.closed);
 

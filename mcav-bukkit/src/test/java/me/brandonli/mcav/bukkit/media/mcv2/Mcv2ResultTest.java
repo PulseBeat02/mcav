@@ -1061,6 +1061,46 @@ final class Mcv2ResultTest {
   }
 
   @Test
+  void shouldEncodeOnlyKeyframesForAScreenWithoutPSlots() throws InterruptedException {
+    final Mcv2Configuration narrow = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(1)
+      .rows(1)
+      .pageMap(PAGE_MAP)
+      .pageSlots(1)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result result = this.result(narrow, null);
+    final Mcv2 encoder = mock(Mcv2.class);
+    when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(Mcv2ChannelTest.large());
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, true, 1, 1, LAMBDA)));
+    result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+    verify(encoder).setKeyframesOnly(true);
+
+    final Mcv2Configuration threeColumnConfiguration = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(3)
+      .rows(1)
+      .video(128, 128)
+      .pageMap(PAGE_MAP)
+      .pageSlots(3)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result predictingResult = this.result(threeColumnConfiguration, null);
+    final Mcv2 predictingEncoder = mock(Mcv2.class);
+    when(predictingEncoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(Mcv2ChannelTest.large());
+    when(predictingEncoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, true, 1, 1, LAMBDA)));
+    predictingResult.send(predictingEncoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+    verify(predictingEncoder).setKeyframesOnly(false);
+  }
+
+  @Test
   void shouldWarnThatAKeyframeNeedsMorePagesThanTheKeyBankHas() throws InterruptedException {
     final Mcv2Configuration narrow = Mcv2Configuration.builder()
       .viewers(List.of(WITH_PACK))

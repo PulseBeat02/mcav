@@ -45,7 +45,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  *
  * <p>Every keyframe fits the key bank, and every P frame the P bank, of the default page slots of a wall of the video's
  * native size, one map for each 128 by 128 pixels: a screen drops a bigger frame, and a stream that was encoded ahead
- * cannot send the keyframe that would follow.
+ * cannot send the keyframe that would follow. A wall without a P slot, such as a single map, gets only keyframes.
  *
  * <p>The stream is every frame's MCV2 bytes, each preceded by their length as a little-endian 32-bit number, the form
  * a stream is read back in to be played.
@@ -126,6 +126,7 @@ public final class Mcv2FileEncoder {
       final int keySlots = Mcv2Configuration.keySlots(slots, width, height);
       final int predictedSlots = slots - keySlots;
       encoder.setFrameLimit(keySlots * TransportPages.capacity(), predictedSlots * TransportPages.capacity());
+      encoder.setKeyframesOnly(predictedSlots == 0);
 
       final byte[] pictureBytes = new byte[Math.multiplyExact(Math.multiplyExact(width, height), Mcv2Decoder.CHANNELS)];
       final byte[] length = new byte[Integer.BYTES];
