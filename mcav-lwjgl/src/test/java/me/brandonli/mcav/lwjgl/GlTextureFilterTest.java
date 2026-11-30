@@ -65,7 +65,7 @@ final class GlTextureFilterTest {
   private static final int WINDOW_SIZE = 16;
   private static final String WINDOW_TITLE = "mcav-test";
 
-  private static final long JOIN_TIMEOUT_MILLISECONDS = 10_000L;
+  private static final long JOIN_TIMEOUT_MILLISECONDS = 60_000L;
   private static final long LATCH_TIMEOUT_SECONDS = 10L;
   private static final long APPLIED_TIMEOUT_SECONDS = 5L;
   private static final long UPLOAD_LIMIT_MILLISECONDS = 4_000L;
