@@ -23,6 +23,7 @@ import java.util.UUID;
 import me.brandonli.mcav.bukkit.media.map.MapLayout;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Pool;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Settings;
+import me.brandonli.mcav.bukkit.media.mcv2.transport.TransportPages;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.block.BlockFace;
@@ -93,6 +94,8 @@ public final class Mcv2Configuration {
 
   private static final int DEFAULT_PAGE_SLOTS = MAXIMUM_PAGE_SLOTS;
 
+  private static final int BANKS = 2;
+
   /**
    * The most frames a second a screen shows when none is set: the default live preset keeps up with 1080p video at 30
    * frames a second, but not at 60. A client decodes at most one frame for every frame it draws, so a screen faster
@@ -157,6 +160,7 @@ public final class Mcv2Configuration {
 
   private final int pageMap;
   private final int pageSlots;
+  private final int keySlots;
 
   private final long streamId;
   private final long firstFrameId;
@@ -186,6 +190,7 @@ public final class Mcv2Configuration {
     this.videoHeight = videoSize(builder.getVideoHeight(), this.rows);
     this.pageMap = builder.getPageMap();
     this.pageSlots = pageSlots;
+    this.keySlots = keySlots(pageSlots, this.videoWidth, this.videoHeight);
     this.streamId = builder.getStreamId();
     this.firstFrameId = builder.getFirstFrameId();
     this.maximumFrameRate = builder.getMaximumFrameRate();
@@ -212,6 +217,14 @@ public final class Mcv2Configuration {
 
   static int defaultPageSlots(final int maps) {
     return Math.min(DEFAULT_PAGE_SLOTS, maps);
+  }
+
+  static int keySlots(final int pageSlots, final int videoWidth, final int videoHeight) {
+    final int half = Math.ceilDiv(pageSlots, BANKS);
+    final int bound = Mcv2.trivialKeyframeBound(videoWidth, videoHeight);
+    final int trivialPages = TransportPages.pageCount(bound);
+    final int wanted = Math.max(half, trivialPages);
+    return Math.min(pageSlots, wanted);
   }
 
   /**
@@ -431,7 +444,8 @@ public final class Mcv2Configuration {
   }
 
   /**
-   * Returns the id of the map that carries the first page of every frame; page p is on map {@code getPageMap() + p}.
+   * Returns the id of the map that carries the first page of every keyframe; keyframe page p is on map
+   * {@code getPageMap() + p}, P frame page p on map {@code getPageMap() + getKeySlots() + p}.
    *
    * @return the first page map id
    * @since 1.0.0
@@ -441,14 +455,39 @@ public final class Mcv2Configuration {
   }
 
   /**
-   * Returns how many pages a frame may have; a frame with more is not sent. Defaults to {@value #MAXIMUM_PAGE_SLOTS}, or the
-   * number of maps of a smaller wall, because behind every map of the wall hangs one page's frame.
+   * Returns how many page maps a screen's frames use, its key bank and its P bank together; a keyframe with more pages
+   * than {@link #getKeySlots()}, or a P frame with more than the rest, is not sent. Defaults to
+   * {@value #MAXIMUM_PAGE_SLOTS}, or the number of maps of a smaller wall, because behind every map of the wall hangs
+   * one page's frame.
    *
    * @return the page slots
    * @since 1.0.0
    */
   public int getPageSlots() {
     return this.pageSlots;
+  }
+
+  /**
+   * Returns how many of the page slots hold keyframe pages, the key bank; the rest, the P bank, hold P frame pages, so
+   * P frames never overwrite the keyframe they predict from. The key bank is half the slots, rounded up, or as many as
+   * the encoder's last-resort keyframe of the video needs, and at most all of them.
+   *
+   * @return the key slots, from 1 through {@link #getPageSlots()}
+   * @since 1.0.0
+   */
+  public int getKeySlots() {
+    return this.keySlots;
+  }
+
+  /**
+   * Returns how many of the page slots hold P frame pages, the P bank: the slots after the key bank,
+   * {@link #getPageSlots()} minus {@link #getKeySlots()}.
+   *
+   * @return the P slots, from 0 through one less than {@link #getPageSlots()}
+   * @since 1.0.0
+   */
+  public int getPredictedSlots() {
+    return this.pageSlots - this.keySlots;
   }
 
   /**

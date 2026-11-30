@@ -43,8 +43,9 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * The frames are encoded one after another, each inside an encoder budget ({@link Pool}), the one every screen
  * of the server shares, so encoding a file ahead takes turns with the screens instead of adding threads.
  *
- * <p>Every frame fits the default page slots of a wall of the video's native size, one map for each 128 by 128 pixels:
- * a screen drops a bigger frame, and a stream that was encoded ahead cannot send the keyframe that would follow.
+ * <p>Every keyframe fits the key bank, and every P frame the P bank, of the default page slots of a wall of the video's
+ * native size, one map for each 128 by 128 pixels: a screen drops a bigger frame, and a stream that was encoded ahead
+ * cannot send the keyframe that would follow.
  *
  * <p>The stream is every frame's MCV2 bytes, each preceded by their length as a little-endian 32-bit number, the form
  * a stream is read back in to be played.
@@ -121,7 +122,11 @@ public final class Mcv2FileEncoder {
 
     try (frames) {
       final Mcv2 encoder = budget.encoder(settings, Mcv2.Verification.UNVERIFIED);
-      encoder.setFrameLimit(screenFrameLimit(width, height));
+      final int slots = screenPageSlots(width, height);
+      final int keySlots = Mcv2Configuration.keySlots(slots, width, height);
+      final int predictedSlots = slots - keySlots;
+      encoder.setFrameLimit(keySlots * TransportPages.capacity(), predictedSlots * TransportPages.capacity());
+
       final byte[] pictureBytes = new byte[Math.multiplyExact(Math.multiplyExact(width, height), Mcv2Decoder.CHANNELS)];
       final byte[] length = new byte[Integer.BYTES];
       long count = 0;
@@ -145,9 +150,9 @@ public final class Mcv2FileEncoder {
     }
   }
 
-  static int screenFrameLimit(final int width, final int height) {
+  static int screenPageSlots(final int width, final int height) {
     final int maps = Math.ceilDiv(width, MapLayout.MAP_SIZE) * Math.ceilDiv(height, MapLayout.MAP_SIZE);
-    return Mcv2Configuration.defaultPageSlots(maps) * TransportPages.capacity();
+    return Mcv2Configuration.defaultPageSlots(maps);
   }
 
   private static void writeFrame(final OutputStream output, final byte[] length, final byte[] frame) {

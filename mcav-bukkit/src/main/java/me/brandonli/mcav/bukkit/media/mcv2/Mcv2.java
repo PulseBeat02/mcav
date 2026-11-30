@@ -169,6 +169,9 @@ public final class Mcv2 {
   private static final int SKIP_BYTES = 0;
   private static final int MOTION_BYTES = 2;
 
+  // a descriptor byte and a solid color record
+  private static final int TRIVIAL_ROOT_BYTES = Byte.BYTES + Mcv2Decoder.CHANNELS;
+
   private static final int NODES_PER_BYTE = 2;
   private static final int NODE_BITS = 4;
   private static final int NODE_MASK = 0xF;
@@ -984,6 +987,15 @@ public final class Mcv2 {
     return data;
   }
 
+  static int trivialKeyframeBound(final int width, final int height) {
+    final int roots = Math.ceilDiv(width, Mcv2Decoder.ROOT_SIZE) * Math.ceilDiv(height, Mcv2Decoder.ROOT_SIZE);
+    final int groups = Math.ceilDiv(roots, Mcv2Decoder.GROUP_ROOTS);
+    final int checkpoints = Math.ceilDiv(groups, Mcv2Decoder.CHECKPOINT_GROUPS);
+    final int walks = Math.ceilDiv(roots, Mcv2Decoder.WALK_SPAN);
+    final int words = groups + checkpoints + Mcv2Decoder.BLOCK_SIZES + walks;
+    return Mcv2Decoder.HEADER_BYTES + words * Integer.BYTES + roots * TRIVIAL_ROOT_BYTES;
+  }
+
   private static void validateRoots(final int width, final int height, final Mcv2FrameKind kind, final List<TreeNode> roots) {
     Preconditions.checkNotNull(roots, "Roots must not be null!");
     Preconditions.checkArgument(
@@ -1290,10 +1302,26 @@ public final class Mcv2 {
    * @since 1.0.0
    */
   public void setFrameLimit(final int bytes) {
-    Preconditions.checkArgument(bytes >= 0, "The frame limit must not be negative!");
+    this.setFrameLimit(bytes, bytes);
+  }
 
-    this.keyframeLimit = bytes;
-    this.predictedFrameLimit = bytes;
+  /**
+   * Sets the desired byte limits of keyframes and of P frames, for a screen whose keyframes and P frames have page
+   * slots of their own. Oversized P frames become keyframes without P-frame retries. Keyframes retry at higher lambda
+   * and then use mean-color roots, which may exceed a smaller limit; every result remains within
+   * {@link Mcv2Decoder#MAXIMUM_FRAME_BYTES} bytes.
+   *
+   * @param keyframeBytes       nonnegative desired keyframe limit, or zero for the format maximum
+   * @param predictedFrameBytes nonnegative desired P frame limit, or zero for the format maximum
+   * @throws IllegalArgumentException if a limit is negative
+   * @since 1.0.0
+   */
+  public void setFrameLimit(final int keyframeBytes, final int predictedFrameBytes) {
+    Preconditions.checkArgument(keyframeBytes >= 0, "The keyframe limit must not be negative!");
+    Preconditions.checkArgument(predictedFrameBytes >= 0, "The P frame limit must not be negative!");
+
+    this.keyframeLimit = keyframeBytes;
+    this.predictedFrameLimit = predictedFrameBytes;
   }
 
   /**

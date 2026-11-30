@@ -84,10 +84,10 @@ import org.slf4j.LoggerFactory;
  * decode. The screen's threads wait for the budget and the sender waits interruptibly for the send period while
  * encoding can continue. When the encoder is slower than the video, frames that arrive while it works replace each
  * other and only the newest is encoded, which the encoder's keyframe reference allows: every P frame predicts from
- * the last keyframe. The encoder bounds keyframes and P frames alike to what the screen's page slots carry
- * ({@link Mcv2#setFrameLimit(int)}): a P frame that would take more pages is encoded as a keyframe instead, and a
- * keyframe that would take more pages is searched again at a higher lambda. One that still has more pages than the
- * screen has slots is not sent, and the next is a keyframe.
+ * the last keyframe. The encoder bounds keyframes to the screen's key bank and P frames to its P bank
+ * ({@link Mcv2#setFrameLimit(int, int)}): a P frame that would take more pages is encoded as a keyframe instead, and a
+ * keyframe that would take more pages is searched again at a higher lambda. One that still has more pages than its
+ * bank has slots is not sent, and the next is a keyframe.
  *
  * <p>A {@link Mcv2Pacer} keeps the screen within what its budget sustains: when the frames take longer than the video
  * gives them, it first searches less hard, down the preset ladder from the screen's settings
@@ -789,7 +789,11 @@ public final class Mcv2Result implements FunctionalVideoFilter {
       encoder.requestKeyframe();
     }
 
-    encoder.setFrameLimit(current.configuration().getPageSlots() * TransportPages.capacity());
+    final Mcv2Configuration configuration = current.configuration();
+    final int keySlots = configuration.getKeySlots();
+    final int predictedSlots = configuration.getPredictedSlots();
+    encoder.setFrameLimit(keySlots * TransportPages.capacity(), predictedSlots * TransportPages.capacity());
+
     final Pipeline running;
     synchronized (this.lock) {
       running = this.pipeline;
@@ -954,11 +958,18 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     }
 
     if (sent.isEmpty()) {
+      final Mcv2Configuration configuration = current.configuration();
+      final int keySlots = configuration.getKeySlots();
+      final int predictedSlots = configuration.getPredictedSlots();
+      final boolean keyframe = statistics.isKeyframe();
+      final String bank = keyframe ? "key" : "P";
+      final int bankSlots = keyframe ? keySlots : predictedSlots;
       LOGGER.warn(
-        "MCV2 frame {} of {} bytes needs more than {} pages; it is not sent.",
+        "MCV2 frame {} of {} bytes needs more than the {} bank's {} page slots; it is not sent.",
         frameId,
         frame.length,
-        current.configuration().getPageSlots()
+        bank,
+        bankSlots
       );
       this.statistics.drop();
       return;

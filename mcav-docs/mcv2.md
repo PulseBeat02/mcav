@@ -635,15 +635,18 @@ shades of the base colors 1 to 16, whose 64 RGB colors are all different, so the
 exactly. The 244 opaque map colors could carry almost 8 bits per pixel, but a symbol has to be read back from the color
 the client draws, so it uses 64 exactly distinguishable ones: 6 bits.
 
-Packets. The server writes page `n` of a frame into the top rows of the map numbered `pageMap + n` (a shorter last page
-fills only whole rows of 128), one map packet per page, and sends all of a frame's pages in one bundle so they arrive
-together. The bundle goes straight to each viewer's connection, not through the server's tick: Paper holds the map
-packets a plugin sends from another thread until the server's next tick, 20 times a second, and at 30 frames a second
-two frames would often reach a client together. The client draws only the second, can't decode it without the first, and
-keeps its picture until the next keyframe. For the same reason the screen searches a frame only once the frame before it
-is verified, and sends every encoded frame in order, at least one period of `maximumFrameRate` apart, so a client
-drawing at that rate takes in each before the next. Minecraft's zlib then compresses each packet, and because a map byte
-carrying six bits uses only 64 of its 256 values, zlib takes back a good part of the six-bit cost.
+Packets. A screen's page slots form two banks, so that a P frame never overwrites the keyframe it predicts from: the key
+bank, its first `keySlots` slots, carries keyframes, and the P bank, the slots after it, carries P frames (Part 9 tells
+how big each is). The server writes page `n` of a keyframe into the top rows of the map numbered `pageMap + n`, and page
+`n` of a P frame into those of the map numbered `pageMap + keySlots + n` (a shorter last page fills only whole rows of
+128), one map packet per page, and sends all of a frame's pages in one bundle so they arrive together. The bundle goes
+straight to each viewer's connection, not through the server's tick: Paper holds the map packets a plugin sends from
+another thread until the server's next tick, 20 times a second, and at 30 frames a second two frames would often reach a
+client together. The client draws only the second, can't decode it without the first, and keeps its picture until the
+next keyframe. For the same reason the screen searches a frame only once the frame before it is verified, and sends
+every encoded frame in order, at least one period of `maximumFrameRate` apart, so a client drawing at that rate takes in
+each before the next. Minecraft's zlib then compresses each packet, and because a map byte carrying six bits uses only
+64 of its 256 values, zlib takes back a good part of the six-bit cost.
 
 Reassembly. Pages can arrive in any order. A client keeps at most four unfinished frames; a page of a fifth evicts the
 oldest. A page must agree with the pages it already has for its frame (count, reference id, length and type), and a
@@ -764,7 +767,7 @@ just started watching and holds no picture yet (the screen asks for a keyframe t
 frame once the last keyframe is four seconds old (the screen asks for that one too), so a viewer who missed something
 never waits longer than four seconds and one frame, whatever the frame rate. Every other frame is a P frame that
 predicts from the last keyframe and names its id, even across a cut to a completely different picture: there the P frame
-simply uses SOLID, PALETTE and PATTERN leaves like a keyframe would. A P frame that comes out too big for the page slots
+simply uses SOLID, PALETTE and PATTERN leaves like a keyframe would. A P frame that comes out too big for the P bank
 becomes a keyframe instead, as described below.
 
 ### Motion search
@@ -855,14 +858,16 @@ smaller video, and at worst the dithered maps.
 
 ### Staying inside the page slots
 
-A frame must fit the screen's page slots (98,048 bytes for eight), and a frame can never be more than 131,071 bytes.
-When a P frame comes out too big, the encoder writes a keyframe instead, without retrying the P frame. When a keyframe
-comes out too big, which happens with busy pictures, the encoder searches it again with the λ raised by √2 (about 1.41)
-each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the smallest one that fits. If
-it's still too big, it writes the simplest keyframe there is: one solid 32x32 leaf per superblock, which even at
-4096x4096 is at most 76,064 bytes (the header, a 26,892-byte index and 49,152 bytes of colors). Live screens can also
-give the encoder a time budget per frame: when it runs out, the superblocks not yet searched get the cheapest choice
-(SKIP, or a solid color in a keyframe), and the next frames fix them.
+A keyframe must fit the screen's key bank and a P frame its P bank (Part 7), the two together its page slots (98,048
+bytes for eight), and a frame can never be more than 131,071 bytes. When a P frame comes out too big, the encoder writes
+a keyframe instead, without retrying the P frame. When a keyframe comes out too big, which happens with busy pictures,
+the encoder searches it again with the λ raised by √2 (about 1.41) each time, up to sixteen times (256 times the λ), so
+the frame keeps a λ within √2 of the smallest one that fits. If it's still too big, it writes the simplest keyframe
+there is: one solid 32x32 leaf per superblock, which even at 4096x4096 is at most 76,064 bytes (the header, a
+26,892-byte index and 49,152 bytes of colors). So the key bank is half the page slots, rounded up, or, if more, as many
+as that keyframe needs at the video's size, and at most all of them; the P bank is the rest. Live screens can also give
+the encoder a time budget per frame: when it runs out, the superblocks not yet searched get the cheapest choice (SKIP,
+or a solid color in a keyframe), and the next frames fix them.
 
 ### Writing the frame
 

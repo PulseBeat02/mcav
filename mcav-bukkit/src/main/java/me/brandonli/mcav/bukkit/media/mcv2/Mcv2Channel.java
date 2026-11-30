@@ -522,8 +522,8 @@ public final class Mcv2Channel {
    *
    * @param frame the frame
    * @return the number of page-map color bytes per potential recipient, excluding anchors and packet overhead, or empty
-   *         if the frame has more pages than the screen has page slots, in which case nothing is sent and the next frame
-   *         is asked to be a keyframe
+   *         if the frame has more pages than its bank has slots (a keyframe the key bank's, a P frame the P bank's),
+   *         in which case nothing is sent and the next frame is asked to be a keyframe
    * @throws IllegalArgumentException if the bytes are not a valid MCV2 frame
    * @throws NullPointerException     if {@code frame} is null
    * @since 1.0.0
@@ -547,7 +547,8 @@ public final class Mcv2Channel {
     event.keyframe = header.isKeyframe();
     event.bytes = frame.length;
 
-    if (pages.size() > this.configuration.getPageSlots()) {
+    final Mcv2FrameKind kind = header.isKeyframe() ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
+    if (pages.size() > this.getBankSlots(kind)) {
       this.keyframeRequest.request();
       event.colors = NOT_SENT;
       event.commit();
@@ -555,7 +556,6 @@ public final class Mcv2Channel {
       return OptionalInt.empty();
     }
 
-    final Mcv2FrameKind kind = header.isKeyframe() ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
     final List<MapTilePatch> patches = this.createPatches(pages, kind, event);
     final List<MapPacketFactory.Bundle> bundles = MapPacketFactory.createBundles(patches);
     final long bytes = this.countBytes(bundles);
@@ -570,11 +570,12 @@ public final class Mcv2Channel {
 
   private List<MapTilePatch> createPatches(final List<byte[]> pages, final Mcv2FrameKind kind, final Mcv2SendEvent event) {
     final List<MapTilePatch> patches = new ArrayList<>();
+    final int firstMap = this.getFirstBankMap(kind);
     for (int page = 0; page < pages.size(); page++) {
       final byte[] mapColors = MapAlphabet.toMapColors(pages.get(page));
       event.colors += mapColors.length;
       final int rows = mapColors.length / MapLayout.MAP_SIZE;
-      final int mapId = this.configuration.getPageMap() + page;
+      final int mapId = firstMap + page;
       patches.add(MapTilePatch.of(mapId, MAP_ORIGIN, MAP_ORIGIN, MapLayout.MAP_SIZE, rows, mapColors));
     }
 
@@ -583,6 +584,21 @@ public final class Mcv2Channel {
     }
 
     return patches;
+  }
+
+  private int getBankSlots(final Mcv2FrameKind kind) {
+    return switch (kind) {
+      case KEYFRAME -> this.configuration.getKeySlots();
+      case PREDICTED -> this.configuration.getPredictedSlots();
+    };
+  }
+
+  private int getFirstBankMap(final Mcv2FrameKind kind) {
+    final int pageMap = this.configuration.getPageMap();
+    return switch (kind) {
+      case KEYFRAME -> pageMap;
+      case PREDICTED -> pageMap + this.configuration.getKeySlots();
+    };
   }
 
   private long countBytes(final List<MapPacketFactory.Bundle> bundles) {

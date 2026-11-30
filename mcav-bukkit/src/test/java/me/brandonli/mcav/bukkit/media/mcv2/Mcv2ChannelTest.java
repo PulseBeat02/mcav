@@ -652,6 +652,7 @@ final class Mcv2ChannelTest {
 
   @Test
   void shouldRequestOneKeyframeForEachOpenedLink() throws Exception {
+    this.configuration = this.wall(2);
     when(this.viewers.isLoaded(WITHOUT)).thenReturn(true);
     final Mcv2Channel channel = this.trackingChannel();
     final PrerecordedPlayback playback = new PrerecordedPlayback(channel, List.of(keyframe(), predicted()));
@@ -684,6 +685,18 @@ final class Mcv2ChannelTest {
     this.advancePlayback(channel, playback, LATER_TICKS);
     final int manyTicksLater = playback.getRequests();
     assertEquals(2, manyTicksLater, "Open links must never repeat requests that restart shared prerecorded playback!");
+  }
+
+  private Mcv2Configuration wall(final int columns) {
+    return Mcv2Configuration.builder()
+      .viewers(new ArrayList<>(List.of(LOADED, WITHOUT, OFFLINE)))
+      .origin(new Location(mock(World.class), 0, GROUND_LEVEL, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(columns)
+      .rows(1)
+      .pageMap(PAGE_MAP)
+      .build();
   }
 
   private void advancePlayback(final Mcv2Channel channel, final PrerecordedPlayback playback, final int ticks) throws Exception {
@@ -973,7 +986,7 @@ final class Mcv2ChannelTest {
 
   @Test
   void shouldSendPagesAndWithAKeyframeTheAnchors() {
-    final Mcv2Channel channel = new Mcv2Channel(this.configuration, this.viewers, this.screen);
+    final Mcv2Channel channel = new Mcv2Channel(this.wall(2), this.viewers, this.screen);
     channel.update();
     this.server.runTasks();
     channel.update();
@@ -1008,7 +1021,7 @@ final class Mcv2ChannelTest {
       .origin(new Location(mock(World.class), 0, GROUND_LEVEL, 0))
       .facing(BlockFace.SOUTH)
       .map(WALL_MAP)
-      .columns(1)
+      .columns(2)
       .rows(1)
       .pageMap(PAGE_MAP)
       .backlogLimit(BACKLOG_LIMIT)
@@ -1071,10 +1084,10 @@ final class Mcv2ChannelTest {
       .origin(new Location(mock(World.class), 0, GROUND_LEVEL, 0))
       .facing(BlockFace.SOUTH)
       .map(WALL_MAP)
-      .columns(1)
+      .columns(2)
       .rows(1)
       .pageMap(PAGE_MAP)
-      .pageSlots(1)
+      .pageSlots(2)
       .backlogLimit(BACKLOG_LIMIT)
       .build();
     final Mcv2Channel channel = new Mcv2Channel(tight, this.viewers, this.screen);
@@ -1161,18 +1174,18 @@ final class Mcv2ChannelTest {
 
   @Test
   void shouldSendEachPageToItsOwnMap() {
-    // a wall of two maps: a page frame hangs behind each, so it carries two page slots
-    final Mcv2Configuration two = Mcv2Configuration.builder()
+    // a wall of three maps carries three page slots, the first two the key bank
+    final Mcv2Configuration three = Mcv2Configuration.builder()
       .viewers(List.of(LOADED))
       .origin(new Location(mock(World.class), 0, GROUND_LEVEL, 0))
       .facing(BlockFace.SOUTH)
       .map(WALL_MAP)
-      .columns(2)
+      .columns(3)
       .rows(1)
       .pageMap(PAGE_MAP)
-      .pageSlots(2)
+      .pageSlots(3)
       .build();
-    final Mcv2Channel channel = new Mcv2Channel(two, this.viewers, this.screen);
+    final Mcv2Channel channel = new Mcv2Channel(three, this.viewers, this.screen);
     channel.update();
     this.server.runTasks();
     channel.update();
@@ -1205,6 +1218,87 @@ final class Mcv2ChannelTest {
       .build();
     final Mcv2Channel channel = new Mcv2Channel(narrow, this.viewers, this.screen);
     final boolean notSent = channel.send(large()).isEmpty();
+    assertTrue(notSent);
+
+    final boolean keyframeRequested = channel.takeKeyframeRequest();
+    assertTrue(keyframeRequested);
+  }
+
+  @Test
+  void shouldWriteKeyframePagesToTheKeyBank() {
+    final Mcv2Configuration configuration = this.wall(2);
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    channel.update();
+    this.server.runTasks();
+    channel.update();
+    channel.open();
+    this.openViewerLinks(LOADED);
+    channel.send(keyframe());
+    final List<ClientboundMapItemDataPacket> sent = MapPackets.unbundle(this.server.getSentPackets(LOADED).getFirst());
+    final List<Integer> expected = List.of(PAGE_MAP, WALL_MAP);
+    final List<Integer> mapIds = sent
+      .stream()
+      .map(packet -> packet.mapId().id())
+      .toList();
+    assertEquals(expected, mapIds);
+
+    final boolean notSent = channel.send(large()).isEmpty();
+    assertTrue(notSent);
+  }
+
+  @Test
+  void shouldWritePFramePagesAfterTheKeyBank() {
+    final Mcv2Configuration configuration = this.wall(4);
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    channel.update();
+    this.server.runTasks();
+    channel.update();
+    channel.open();
+    this.openViewerLinks(LOADED);
+    channel.send(keyframe());
+    channel.send(predicted());
+    final List<ClientboundMapItemDataPacket> sent = MapPackets.unbundle(this.server.getSentPackets(LOADED).get(1));
+    final List<Integer> expected = List.of(502);
+    final List<Integer> mapIds = sent
+      .stream()
+      .map(packet -> packet.mapId().id())
+      .toList();
+    assertEquals(expected, mapIds);
+  }
+
+  @Test
+  void shouldKeepTheKeyframePagesWhilePFramesFollow() {
+    final Mcv2Configuration configuration = this.wall(4);
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    channel.update();
+    this.server.runTasks();
+    channel.update();
+    channel.open();
+    this.openViewerLinks(LOADED);
+    channel.send(large());
+    final List<ClientboundMapItemDataPacket> keyframePackets = MapPackets.unbundle(this.server.getSentPackets(LOADED).getFirst());
+    final List<Integer> expectedKeyframeMaps = List.of(PAGE_MAP, 501, WALL_MAP);
+    final List<Integer> keyframeMapIds = keyframePackets
+      .stream()
+      .map(packet -> packet.mapId().id())
+      .toList();
+    assertEquals(expectedKeyframeMaps, keyframeMapIds);
+
+    channel.send(Mcv2Trees.twoPagesPredicted());
+    final List<ClientboundMapItemDataPacket> predictedPackets = MapPackets.unbundle(this.server.getSentPackets(LOADED).get(1));
+    final List<Integer> expectedPredictedMaps = List.of(502, 503);
+    final List<Integer> predictedMapIds = predictedPackets
+      .stream()
+      .map(packet -> packet.mapId().id())
+      .toList();
+    assertEquals(expectedPredictedMaps, predictedMapIds);
+  }
+
+  @Test
+  void shouldDropAPFrameWithMorePagesThanThePBankHas() {
+    final Mcv2Configuration configuration = this.wall(2);
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    final boolean notSent = channel.send(Mcv2Trees.twoPagesPredicted()).isEmpty();
     assertTrue(notSent);
 
     final boolean keyframeRequested = channel.takeKeyframeRequest();
