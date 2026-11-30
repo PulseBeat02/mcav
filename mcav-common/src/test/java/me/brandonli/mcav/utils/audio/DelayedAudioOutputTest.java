@@ -496,6 +496,7 @@ class DelayedAudioOutputTest {
     final byte firstSample = this.processed.getFirst()[0];
     assertEquals(7, firstSample, "the sound comes first");
 
+    waitUntil(() -> quiet.getThread().getState() == Thread.State.WAITING);
     quiet.quiet();
     this.at(now, 80, 2);
     final int silenceLength = this.processed.get(1).length;
