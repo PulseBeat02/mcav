@@ -26,9 +26,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>A screen is encoded once for all viewers. A link starts closed and admits no frames until the channel opens
  * it after the viewer's pack and frame tracking are ready. Each opening requires a keyframe before any P frame.
- * An open link receives a keyframe or a P frame referencing the last frame it was sent, provided its pending video
- * bytes are within the backlog limit. Keyframes have {@link #KEYFRAME_ALLOWANCE} times that allowance. After
- * missing a frame, a viewer waits for a decodable keyframe and keeps displaying its previous picture meanwhile.
+ * An open link receives a keyframe or a P frame referencing the last keyframe it was sent, provided its pending video
+ * bytes are within the backlog limit. Keyframes have {@link #KEYFRAME_ALLOWANCE} times that allowance. Missing a P frame
+ * does not stop later P frames of the last keyframe it was sent; after missing a keyframe, a viewer waits for the next
+ * decodable keyframe and keeps displaying its previous picture meanwhile.
  *
  * <p>Offers come from the thread that sends frames, one at a time; the channel opens and closes the link on the
  * main thread, and writes complete on the connection's thread. Shared state is synchronized or atomic.
@@ -53,6 +54,7 @@ public final class Mcv2Link {
 
   private boolean open;
   private long lastFrame;
+  private long lastKeyframe;
 
   private long sent;
   private long behind;
@@ -73,6 +75,7 @@ public final class Mcv2Link {
     this.backlog = new AtomicLong();
     this.open = false;
     this.lastFrame = NONE;
+    this.lastKeyframe = NONE;
   }
 
   synchronized void open() {
@@ -82,13 +85,14 @@ public final class Mcv2Link {
   synchronized void close() {
     this.open = false;
     this.lastFrame = NONE;
+    this.lastKeyframe = NONE;
   }
 
   /**
-   * Returns whether a frame is independent or predicts from the last frame this viewer was sent.
+   * Returns whether a frame is independent or predicts from the last keyframe this viewer was sent.
    *
    * @param kind        whether the frame is a keyframe or a P frame
-   * @param referenceId the id of the frame a P frame predicts from
+   * @param referenceId the id of the keyframe a P frame predicts from
    * @return true if the viewer holds what the frame needs
    * @throws NullPointerException if kind is null
    * @since 1.0.0
@@ -96,7 +100,7 @@ public final class Mcv2Link {
   public synchronized boolean canDecode(final Mcv2FrameKind kind, final long referenceId) {
     Preconditions.checkNotNull(kind, KIND_NULL_MESSAGE);
 
-    return kind == Mcv2FrameKind.KEYFRAME || (referenceId != NONE && referenceId == this.lastFrame);
+    return kind == Mcv2FrameKind.KEYFRAME || (this.lastFrame != NONE && referenceId == this.lastKeyframe);
   }
 
   /**
@@ -108,7 +112,7 @@ public final class Mcv2Link {
    * backlog above the threshold. Send every accepted frame and balance its byte charge with {@link #releaseBacklog(long)}.
    *
    * @param frameId     the frame's id
-   * @param referenceId the id of the frame a P frame predicts from
+   * @param referenceId the id of the keyframe a P frame predicts from
    * @param kind        whether the frame is a keyframe or a P frame
    * @param bytes       the video bytes the frame puts on the viewer's connection
    * @return true if the frame is to be sent to the viewer
@@ -140,6 +144,10 @@ public final class Mcv2Link {
     }
 
     this.lastFrame = frameId;
+    if (kind == Mcv2FrameKind.KEYFRAME) {
+      this.lastKeyframe = frameId;
+    }
+
     this.backlog.addAndGet(bytes);
     this.sent++;
 
@@ -198,7 +206,7 @@ public final class Mcv2Link {
   }
 
   /**
-   * Returns how many frames the viewer missed because it did not hold their reference, after missing one before.
+   * Returns how many frames the viewer missed because their reference was not its last sent keyframe.
    *
    * @return the frames missed for their reference
    * @since 1.0.0

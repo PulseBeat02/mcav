@@ -317,7 +317,7 @@ vanilla client. Nothing but map packets and one resource pack reaches the client
 Here is the whole trip of one frame, in five steps. The rest of the page goes through each one in detail.
 
 1. Encode. The encoder decides whether the frame is a keyframe or a P frame, and then, for every 32x32 square of the
-   picture, finds the cheapest way to describe it: skip it (it's the same as last frame), move it, paint it with one
+   picture, finds the cheapest way to describe it: skip it (it's the same as the keyframe), move it, paint it with one
    color, two colors or a pattern, or correct a prediction with a small residual. It can cut a square into four 16x16
    squares, and those into 8x8 ones, wherever smaller pieces pay for themselves.
 2. Write. The choices are written into the frame's bytes: a 20-byte header, an index that lets every pixel find its own
@@ -367,7 +367,7 @@ The frame id goes up by one every frame. It is a 32-bit number, so after 4,294,9
 treats a frame as newer than the last one when the difference, counted the same wrap-around way, is between 1 and
 2,147,483,647. A P frame names the frame it predicts from in its reference id, and a decoder that doesn't have that
 frame's picture simply doesn't decode it and keeps showing what it has. Every P frame MCAV writes predicts from the
-frame right before it.
+last keyframe and names that keyframe's id.
 
 ### Superblocks and the block tree
 
@@ -387,7 +387,7 @@ leaf covers 1,024 pixels; around a busy edge, the encoder splits down to 8x8 lea
 A piece of two frames of the gameplay clip as MCV2 coded them. Top: the decoded picture with every leaf outlined;
 bottom: every leaf colored by its mode. In the keyframe (left), the sky and the dark mass of leaves are mostly SOLID
 leaves, big ones in the sky, and where the trees meet the sky the squares are split smaller and many become palettes.
-Twelve frames later (right), the camera has turned: most squares are unchanged (SKIP), moved copies of the last picture
+Twelve frames later (right), the camera has turned: most squares are unchanged (SKIP), moved copies of the reference
 (MOTION) or corrected ones (COMPACT), and only the detail coming into view gets palettes and patterns. The whole
 keyframe is 61,275 bytes in 6,471 leaves; the P frame 27,501 bytes in 3,345.
 
@@ -433,7 +433,7 @@ colors and 1,024 bits, one per pixel: 134 bytes. Bottom: a 16x16 PATTERN leaf at
 has a single color. Its record is the two colors, the orientation byte and 16 bits, one per column: 9 bytes for 256
 pixels.
 
-COMPACT is a correction on top of a moved copy of the reference: "take this block from the last frame, moved by (dx,
+COMPACT is a correction on top of a moved copy of the reference: "take this block from the keyframe, moved by (dx,
 dy), and make it a little brighter at the top left". It's how MCV2 handles things that move and change a bit at the same
 time. Its record is always 10 bytes: dx and dy as two signed bytes, like MOTION's, and then 16 brightness changes on a
 4x4 grid, s4 values, two to a byte. The grid is spread smoothly over the whole leaf, whatever its size (the next section
@@ -654,7 +654,7 @@ One stream, many viewers. Your screen is encoded once, and each viewer gets a li
 until the viewer's resource pack has loaded, they track every valid item frame of your screen, page and wall frames
 alike, and the delays below have passed. Opening sends that viewer the anchors and requests one keyframe; if they stop
 tracking a frame, the link closes and later opens again the same way. An open link sends a frame only when that viewer
-can decode it (a keyframe, or a P frame whose reference that viewer was sent) and only while their connection isn't
+can decode it (a keyframe, or a P frame naming the last keyframe that link sent) and only while their connection isn't
 already holding too much unsent video (128 KiB, twice that for a keyframe, by default). A viewer whose connection falls
 behind skips to the next frame they can decode, and the others aren't held back.
 
@@ -763,20 +763,22 @@ A frame becomes a keyframe when there's nothing to predict from: the first frame
 just started watching and holds no picture yet (the screen asks for a keyframe then), every 120th frame, and the first
 frame once the last keyframe is four seconds old (the screen asks for that one too), so a viewer who missed something
 never waits longer than four seconds and one frame, whatever the frame rate. Every other frame is a P frame that
-predicts from the frame just before it, even across a cut to a completely different picture: there the P frame simply
-uses SOLID, PALETTE and PATTERN leaves like a keyframe would.
+predicts from the last keyframe and names its id, even across a cut to a completely different picture: there the P frame
+simply uses SOLID, PALETTE and PATTERN leaves like a keyframe would. A P frame that comes out too big for the page slots
+becomes a keyframe instead, as described below.
 
 ### Motion search
 
 For every 32x32 and 16x16 square of a P frame, the encoder looks for the vector that best predicts it from the last
-picture. Trying every vector within 24 pixels would be 49 × 49 = 2,401 tries per square, far too slow, so it searches
+keyframe. Trying every vector within 24 pixels would be 49 × 49 = 2,401 tries per square, far too slow, so it searches
 cleverly:
 
 1. Start from good guesses. Things that moved last frame usually keep moving the same way, so the search starts from the
    vectors this square and its neighbors had in the previous frame, and from no motion at all.
-2. Search small pictures first. It searches on copies of both pictures shrunk to half their width and height (each pixel
-   the average of four), where a vector of 24 pixels is only 12 long, and for a 32x32 square first on copies shrunk to a
-   quarter, where it's 6 long. Then it refines the best vector at full size. (`FAST` skips the quarter size.)
+2. Search small pictures first. It searches on copies of the frame and the last keyframe shrunk to half their width and
+   height (each pixel the average of four), where a vector of 24 pixels is only 12 long, and for a 32x32 square first on
+   copies shrunk to a quarter, where it's 6 long. Then it refines the best vector at full size. (`FAST` skips the
+   quarter size.)
 3. Diamond steps. From the best point so far, it tries the points one step away up, down, left and right, moves to the
    best, and repeats until no neighbor is better: a short walk downhill instead of 2,401 tries.
 
@@ -854,13 +856,13 @@ smaller video, and at worst the dithered maps.
 ### Staying inside the page slots
 
 A frame must fit the screen's page slots (98,048 bytes for eight), and a frame can never be more than 131,071 bytes.
-When a frame comes out too big, which happens with keyframes of busy pictures, the encoder searches it again with the
-λ raised by √2 (about 1.41) each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the
-smallest one that fits. If it's still too big, it writes the simplest frame there is: a P frame with nothing changed,
-or a keyframe of one solid 32x32 leaf per superblock, which even at 4096x4096 is at most 76,064 bytes (the header, a
-26,892-byte index and 49,152 bytes of colors). Live screens can also give the encoder a time budget per frame: when it
-runs out, the superblocks not yet searched get the cheapest choice (SKIP, or a solid color in a keyframe), and the next
-frames fix them.
+When a P frame comes out too big, the encoder writes a keyframe instead, without retrying the P frame. When a keyframe
+comes out too big, which happens with busy pictures, the encoder searches it again with the λ raised by √2 (about 1.41)
+each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the smallest one that fits. If
+it's still too big, it writes the simplest keyframe there is: one solid 32x32 leaf per superblock, which even at
+4096x4096 is at most 76,064 bytes (the header, a 26,892-byte index and 49,152 bytes of colors). Live screens can also
+give the encoder a time budget per frame: when it runs out, the superblocks not yet searched get the cheapest choice
+(SKIP, or a solid color in a keyframe), and the next frames fix them.
 
 ### Writing the frame
 
@@ -869,15 +871,15 @@ SKIP leaf isn't stored at all (its presence bit is 0); in a keyframe every super
 
 ### The closed loop
 
-The encoder doesn't predict the next frame from the source picture: it predicts from the picture the decoder will show,
-which it already has, because it drew every chosen leaf to measure it. So encoder and decoder hold exactly the same
-picture, and errors never pile up between them. With verification on, the encoder also decodes every frame it writes
-with MCAV's decoder and checks that the picture is the one it drew; if not, it stops (that would be a bug, and a P frame
-built on a wrong picture would be wrong everywhere).
+The encoder doesn't predict a P frame from the source picture of the last keyframe: it predicts from the picture the
+decoder shows for that keyframe, which it already has, because it drew every chosen leaf to measure it. So encoder and
+decoder hold exactly the same picture, and errors never pile up between them. With verification on, the encoder also
+decodes every frame it writes with MCAV's decoder and checks that the picture is the one it drew; if not, it stops (that
+would be a bug, and a P frame built on a wrong picture would be wrong everywhere).
 
 ### Many threads, the same bytes
 
-Every superblock's search depends only on the source frame and the last picture, never on a neighboring superblock. So
+Every superblock's search depends only on the source frame and the last keyframe, never on a neighboring superblock. So
 the encoder hands superblocks to all its threads at once, and gathers the results in order. Whether it runs on one
 thread or twelve, it writes exactly the same bytes; the tests check that.
 
@@ -947,8 +949,8 @@ says what it is for:
 6. Kernels: the small loops that do almost all the arithmetic, in Java, and the binding that calls the native library
    instead when it loads.
 7. The writer: the index, and the simplest frame there is, for when nothing else fits.
-8. The reference: putting the chosen leaves together into the picture the next frame predicts from, and checking it
-   against the decoder.
+8. The reference: putting the chosen leaves together into the frame's picture, which later P frames predict from when
+   the frame is a keyframe, and checking it against the decoder.
 9. Workers: the threads, and how a frame's superblocks are shared out among them.
 
 ### How much work it does
@@ -982,8 +984,8 @@ thread or twelve, the bytes are the same.
 
 ### How I know it's right
 
-A codec that's wrong by one in one pixel is wrong forever, because every P frame builds on the last picture. So every
-part is checked against something that was written separately:
+A codec that's wrong by one in one pixel of a keyframe is wrong in every P frame until the next keyframe, because every
+P frame builds on the last keyframe. So every part is checked against something that was written separately:
 
 - Exact examples. Tests feed hand-written frames to the decoder and compare every pixel with values worked out by hand,
   like the worked example in [Reconstruction](#reconstruction-the-exact-rules), and check the encoder's bytes for small
@@ -1029,7 +1031,8 @@ spent where a palette would have done better. With them went the things only the
 that estimated global motion, the half-pixel interpolation, the per-frame descriptor table, and the second, larger way
 of writing the index for frames those tables couldn't address. I also dropped what the encoder never wrote at all (three
 compact classes and the 2 KB codebook they needed), and the option of predicting every frame from the last keyframe
-instead of the previous frame (it made streams 14 to 65 % bigger).
+instead of the previous frame (it made streams 14 to 65 % bigger). MCAV has since made that the rule, so that a skipped
+P frame doesn't stop the ones after it.
 
 The old MCV2 also had a second, slow search for pre-encoded files, which tried every way of splitting every square and
 several global motions per frame. There, it was worth it: the live search needed 6.5 % more rate on the proxy and 9.5 %
@@ -1042,7 +1045,7 @@ Features interact, so after the removal I measured the remaining ones again on t
 
 | Feature | Minecraft proxy | Minecraft gameplay | Average | |
 |---|---:|---:|---:|---|
-| Prediction from the previous frame | +94.6 % | +61.3 % | +78.0 % | kept |
+| Inter-frame prediction | +94.6 % | +61.3 % | +78.0 % | kept |
 | 16x16 and 8x8 leaves | +109.0 % | +13.5 % | +61.2 % | kept |
 | Palettes | +15.4 % | +45.6 % | +30.5 % | kept |
 | Derived offsets | +25.3 % | +19.0 % | +22.1 % | kept |
@@ -1150,7 +1153,7 @@ Each bar is the BD-rate on the wire of the encoder with that one feature turned 
 | Feature turned off | Minecraft proxy | Minecraft gameplay | Average |
 |---|---:|---:|---:|
 | Palettes | +26.0 % | +151.0 % | +88.5 % |
-| Prediction from the previous frame (every frame a keyframe) | +96.4 % | +57.5 % | +76.9 % |
+| Inter-frame prediction (every frame a keyframe) | +96.4 % | +57.5 % | +76.9 % |
 | 16x16 and 8x8 leaves (only 32x32 leaves) | +90.7 % | +7.2 % | +48.9 % |
 | Solid leaves | +24.4 % | +23.1 % | +23.7 % |
 | Local motion (no motion vectors) | +28.0 % | +14.6 % | +21.3 % |
@@ -1161,9 +1164,9 @@ Each bar is the BD-rate on the wire of the encoder with that one feature turned 
 | Patterns | +11.4 % | +0.5 % | +5.9 % |
 
 Every tool earns its place: the weakest, patterns, still saves 5.9 % on average, nearly all of it on the proxy, where
-blocks and fences make stripes everywhere. Palettes are worth the most on gameplay, where a moving picture that the last
-frame can't predict well enough is cheapest to draw again from two colors; prediction from the previous frame is worth
-the most on the proxy, which is no surprise: most of a video is the same as the frame before it.
+blocks and fences make stripes everywhere. Palettes are worth the most on gameplay, where a moving picture that the
+reference can't predict well enough is cheapest to draw again from two colors; inter-frame prediction is worth the most
+on the proxy, where much of the picture stays the same.
 
 ### What it costs to decode
 

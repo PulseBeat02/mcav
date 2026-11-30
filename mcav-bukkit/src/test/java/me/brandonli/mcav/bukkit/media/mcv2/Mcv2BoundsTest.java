@@ -72,13 +72,21 @@ final class Mcv2BoundsTest {
 
     final byte[] next = encoder.encode(picture, width, height, 1);
     final int nextLength = next.length;
-    assertEquals(2336, nextLength);
+    assertEquals(76064, nextLength);
 
     final long referenceId = Mcv2Decoder.parse(next).getReferenceId();
-    assertEquals(0, referenceId);
+    assertEquals(1, referenceId);
 
     final byte[] nextReference = encoder.getReference().orElseThrow();
     assertArrayEquals(picture, nextReference);
+
+    encoder.setFrameLimit(2336);
+    final byte[] predicted = encoder.encode(picture, width, height, 2);
+    final int predictedLength = predicted.length;
+    assertEquals(2336, predictedLength);
+
+    final long predictedReferenceId = Mcv2Decoder.parse(predicted).getReferenceId();
+    assertEquals(1, predictedReferenceId);
   }
 
   @Test

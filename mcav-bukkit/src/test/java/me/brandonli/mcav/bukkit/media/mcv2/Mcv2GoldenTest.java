@@ -44,8 +44,8 @@ final class Mcv2GoldenTest {
   void shouldPinEightFramesOfThePanningScene() {
     final List<Settings> settings = List.of(Settings.DEFAULT, Settings.FAST);
     final List<String> expected = List.of(
-      "65221d9c66059ed6c8178572845687f9548a42235223ca65d6d6f0d29ff38cad",
-      "3b87eeea72858c4fe9160be1a7acc1fb6670bc0b7fe47bd8cfae346e70813d83"
+      "cf78a8cf5c44fc3bf7cae215625b21ba0254aba24c53ea665e568966ed7e7f02",
+      "01d4a73569443eaed69db75c90a8e4c6ae31debed9aee9be7a3436790f64372c"
     );
     for (int preset = 0; preset < settings.size(); preset++) {
       final Mcv2 encoder = new Mcv2(settings.get(preset), ForkJoinPool.commonPool(), 3, Mcv2.Verification.VERIFIED);

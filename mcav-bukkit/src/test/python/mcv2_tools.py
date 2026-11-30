@@ -1550,7 +1550,7 @@ def edge_streams_build_streams(seed: int = EDGE_STREAMS_DEFAULT_SEED) -> dict[st
                 EDGE_STREAMS_SMALL_WIDTH,
                 EDGE_STREAMS_SMALL_HEIGHT,
                 index,
-                index - 1,
+                0,
                 {
                     0: Node(mcv2_reference.MOTION, record=vector),
                     1: edge_streams_repeated(
@@ -1608,7 +1608,7 @@ def edge_streams_build_streams(seed: int = EDGE_STREAMS_DEFAULT_SEED) -> dict[st
             MINIMUM_DIMENSION,
             MINIMUM_DIMENSION,
             frame_id,
-            frame_id if index == 0 else (frame_id - 1) & mcv2_reference.ID_MASK,
+            mcv2_reference.ID_MASK - 1,
             {0: Node(mcv2_reference.SOLID, record=b"\x1b@\x80")} if index == 0 else {},
         )
         for index, frame_id in enumerate((mcv2_reference.ID_MASK - 1, mcv2_reference.ID_MASK, 0, 1))
@@ -1760,14 +1760,18 @@ def edge_streams_random_stream(
 
     count: int = (width + SUPERBLOCK_SIZE - 1) // SUPERBLOCK_SIZE * ((height + SUPERBLOCK_SIZE - 1) // SUPERBLOCK_SIZE)
     stream: list[bytes] = []
+    keyframe_id: int = 0
     for frame_id in range(frame_count):
         keyframe: bool = frame_id == 0 or randomizer.random() < EDGE_STREAMS_KEYFRAME_CHANCE
+        if keyframe:
+            keyframe_id = frame_id
+
         roots: dict[int, Node] = {
             index: edge_streams_tree(randomizer, SUPERBLOCK_SIZE, keyframe)
             for index in range(count)
             if randomizer.random() > EDGE_STREAMS_ABSENT_CHANCE
         }
-        stream.append(pack_frame(width, height, frame_id, frame_id if keyframe else frame_id - 1, roots))
+        stream.append(pack_frame(width, height, frame_id, keyframe_id, roots))
 
     return stream
 

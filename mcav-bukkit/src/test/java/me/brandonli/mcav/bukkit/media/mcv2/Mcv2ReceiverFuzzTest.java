@@ -20,6 +20,7 @@ package me.brandonli.mcav.bukkit.media.mcv2;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.code_intelligence.jazzer.junit.FuzzTest;
 import java.util.ArrayList;
@@ -43,19 +44,20 @@ final class Mcv2ReceiverFuzzTest {
     final Mcv2Receiver receiver = new Mcv2Receiver();
     final Mcv2Receiver committedOnly = new Mcv2Receiver();
     byte @Nullable [] parallelPicture = null;
-    long parallelId = -1;
+    byte @Nullable [] keyPicture = null;
+    Mcv2Decoder.@Nullable Frame keyframe = null;
+    long keyframeId = -1;
     for (final byte[] frame : frames(archive)) {
       final OptionalLong lastId = receiver.getFrameId();
-      final byte[] picture;
-      try {
-        picture = receiver.accept(frame);
-      } catch (final Mcv2Exception exception) {
+      final Mcv2Decoder.@Nullable Frame parsed = this.parseAcceptableFrame(frame, lastId, keyframe, keyPicture);
+      if (parsed == null) {
+        assertThrows(Mcv2Exception.class, () -> receiver.accept(frame));
         final OptionalLong frameIdAfterRefusal = receiver.getFrameId();
         assertEquals(lastId, frameIdAfterRefusal, "a refused frame keeps the last frame");
 
         continue;
       }
-      final Mcv2Decoder.Frame parsed = Mcv2Decoder.parse(frame);
+      final byte[] picture = assertDoesNotThrow(() -> receiver.accept(frame));
       final int expectedLength = parsed.getWidth() * parsed.getHeight() * 3;
       final int pictureLength = picture.length;
       assertEquals(expectedLength, pictureLength, "the picture has the size of its frame");
@@ -65,18 +67,51 @@ final class Mcv2ReceiverFuzzTest {
       final byte[] committedPicture = committedOnly.accept(frame);
       assertArrayEquals(picture, committedPicture, "a refused frame left nothing behind in the receiver");
 
-      final byte[] prediction = parallelPicture;
+      final byte[] prediction = keyPicture;
       final byte[] rows = new byte[picture.length];
-      final long predictsId = parallelId;
+      final long predictsId = keyframeId;
       POOL.submit(() -> this.decodeBands(parsed, prediction, predictsId, rows)).join();
       assertArrayEquals(picture, rows, "parallel bands decode the same picture");
       if (parallelPicture == null || parallelPicture.length != picture.length) {
         parallelPicture = new byte[picture.length];
       }
-      Mcv2Decoder.decode(parsed, prediction, parallelId, parallelPicture);
-      parallelId = parsed.getFrameId();
+      Mcv2Decoder.decode(parsed, prediction, predictsId, parallelPicture);
       assertArrayEquals(picture, parallelPicture, "the workers decode the picture the receiver decodes");
+      if (parsed.isKeyframe()) {
+        keyframe = parsed;
+        keyframeId = parsed.getFrameId();
+        keyPicture = parallelPicture.clone();
+      }
     }
+  }
+
+  private Mcv2Decoder.@Nullable Frame parseAcceptableFrame(
+    final byte[] data,
+    final OptionalLong lastId,
+    final Mcv2Decoder.@Nullable Frame keyframe,
+    final byte @Nullable [] keyPicture
+  ) {
+    try {
+      final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
+      if (lastId.isPresent() && !Mcv2Decoder.follows(frame.getFrameId(), lastId.orElseThrow())) {
+        return null;
+      }
+
+      if (!frame.isKeyframe() && !this.matchesKeyframeSize(frame, keyframe)) {
+        return null;
+      }
+
+      final long keyframeId = keyframe == null ? -1 : keyframe.getFrameId();
+      Mcv2Decoder.decode(frame, keyPicture, keyframeId);
+
+      return frame;
+    } catch (final Mcv2Exception exception) {
+      return null;
+    }
+  }
+
+  private boolean matchesKeyframeSize(final Mcv2Decoder.Frame frame, final Mcv2Decoder.@Nullable Frame keyframe) {
+    return keyframe != null && frame.getWidth() == keyframe.getWidth() && frame.getHeight() == keyframe.getHeight();
   }
 
   private void decodeBands(final Mcv2Decoder.Frame parsed, final byte @Nullable [] prediction, final long predictsId, final byte[] rows) {

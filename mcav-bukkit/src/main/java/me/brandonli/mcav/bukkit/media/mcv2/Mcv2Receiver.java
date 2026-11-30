@@ -22,15 +22,16 @@ import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Decoder.Frame;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * The reference state machine of a receiver, like the reference's {@code Decoder}: it commits a frame atomically only
- * when the frame is newer than the last one and decodes against it, and otherwise throws without changing its state,
- * so a lost frame freezes the picture until the next keyframe.
+ * The reference state machine of a receiver: it commits a frame atomically only when the frame is newer than the
+ * last shown frame and decodes successfully, and otherwise throws without changing its state. Every P frame must
+ * name the held keyframe and is decoded against that keyframe's reconstruction, so skipped P frames do not break prediction.
  *
  * <p>Frame ids wrap modulo 2^32; a frame is newer when {@code 0 < (new - last) mod 2^32 < 2^31}. Instances are not
  * thread-safe.
  *
- * <p>This receiver retains only the immediately preceding decoded picture. A stream referencing an older
- * keyframe needs a caller-managed reference strategy with {@link Mcv2Decoder}, even if that keyframe was received.
+ * <p>This receiver retains the last keyframe's reconstruction and id beside the last shown frame's id. It refuses
+ * a P frame naming any other reference, even if that frame was received earlier. A stream with other references needs
+ * a caller-managed reference strategy with {@link Mcv2Decoder}.
  *
  * @since 1.0.0
  */
@@ -41,6 +42,7 @@ public final class Mcv2Receiver {
   private static final long NO_FRAME_ID = -1;
 
   private long frameId;
+  private long keyframeId;
 
   private int width;
 
@@ -53,16 +55,17 @@ public final class Mcv2Receiver {
    */
   public Mcv2Receiver() {
     this.frameId = NO_FRAME_ID;
+    this.keyframeId = NO_FRAME_ID;
   }
 
   /**
    * Validates, decodes and commits a frame.
    *
    * @param data the frame bytes
-   * @return the decoded row-major RGB picture, retained as this receiver's next reference; do not mutate
-   *         it while the receiver may use it, and copy it for independently mutable storage
-   * @throws Mcv2Exception        if the frame is invalid, not newer than the last one, or predicts from a frame this receiver
-   *                              does not hold; the state is unchanged then
+   * @return the decoded row-major RGB picture, retained as the prediction reference when it is a keyframe;
+   *         do not mutate a retained keyframe while the receiver may use it, and copy it for independently mutable storage
+   * @throws Mcv2Exception        if the frame is invalid, not newer than the last one, or predicts from any frame other
+   *                              than the held keyframe; the state is unchanged then
    * @throws NullPointerException if the frame bytes are null
    * @since 1.0.0
    */
@@ -78,8 +81,12 @@ public final class Mcv2Receiver {
       throw new Mcv2Exception(message);
     }
 
-    final byte[] result = Mcv2Decoder.decode(frame, this.reference, this.frameId);
-    this.reference = result;
+    final byte[] result = Mcv2Decoder.decode(frame, this.reference, this.keyframeId);
+    if (frame.isKeyframe()) {
+      this.reference = result;
+      this.keyframeId = frame.getFrameId();
+    }
+
     this.frameId = frame.getFrameId();
     this.width = frame.getWidth();
     this.height = frame.getHeight();

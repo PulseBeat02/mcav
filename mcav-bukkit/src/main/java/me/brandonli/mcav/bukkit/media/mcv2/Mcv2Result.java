@@ -80,13 +80,14 @@ import org.slf4j.LoggerFactory;
  * next. A rate of 0 turns off both the limit on source frames and this spacing. A frame that fails its verification
  * stops the screen. A keyframe the channel asks for while a frame is encoded comes with the frame after it; another
  * preset begins only after the frame in flight is sent. The screen also asks for a keyframe once its last keyframe is
- * four seconds old, so a client that missed a frame waits at most four seconds and one frame for a picture it can
+ * four seconds old, so a client that missed a keyframe waits at most four seconds and one frame for a picture it can
  * decode. The screen's threads wait for the budget and the sender waits interruptibly for the send period while
  * encoding can continue. When the encoder is slower than the video, frames that arrive while it works replace each
- * other and only the newest is encoded, which the encoder's previous-frame reference allows. The encoder bounds every
- * frame to what the screen's page slots carry ({@link Mcv2#setFrameLimit}): a frame that would take more pages is
- * searched again at a higher lambda. One that still has more pages than the screen has slots is not sent, and the next
- * is a keyframe.
+ * other and only the newest is encoded, which the encoder's keyframe reference allows: every P frame predicts from
+ * the last keyframe. The encoder bounds keyframes and P frames alike to what the screen's page slots carry
+ * ({@link Mcv2#setFrameLimit(int)}): a P frame that would take more pages is encoded as a keyframe instead, and a
+ * keyframe that would take more pages is searched again at a higher lambda. One that still has more pages than the
+ * screen has slots is not sent, and the next is a keyframe.
  *
  * <p>A {@link Mcv2Pacer} keeps the screen within what its budget sustains: when the frames take longer than the video
  * gives them, it first searches less hard, down the preset ladder from the screen's settings
@@ -142,7 +143,7 @@ public final class Mcv2Result implements FunctionalVideoFilter {
   // Vanilla can initialize a map after its first snapshot; unchanged deltas cannot repair it.
   private static final long FALLBACK_REFRESH_NANOSECONDS = TimeUnit.SECONDS.toNanos(4);
 
-  // A viewer who missed a frame waits for a keyframe, and the encoder's 120 frames take long at low frame rates.
+  // A viewer who missed a keyframe waits for the next, and the encoder's 120 frames take long at low frame rates.
   private static final long KEYFRAME_PERIOD_NANOSECONDS = TimeUnit.SECONDS.toNanos(4);
 
   // A paused video or a still page sends no frames, yet a viewer who starts watching needs a keyframe.

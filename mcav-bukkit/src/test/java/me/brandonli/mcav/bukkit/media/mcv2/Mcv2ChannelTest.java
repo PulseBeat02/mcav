@@ -92,6 +92,7 @@ final class Mcv2ChannelTest {
   private static final MapTilePatch ANCHOR = MapTilePatch.of(WALL_MAP, 0, 0, MAP_SIZE, 1, new byte[MAP_SIZE]);
 
   private static final int FRAME_SIZE = 32;
+  private static final int LARGE_FRAME_SIZE = 64;
 
   private static final int GROUND_LEVEL = 64;
   private static final double STANDING_LEVEL = 64.5;
@@ -188,6 +189,16 @@ final class Mcv2ChannelTest {
 
   static byte[] large() {
     return Mcv2Trees.twoPages();
+  }
+
+  static byte[] largePredicted(final long id, final long reference) {
+    final int recordLength = Mcv2Decoder.recordSize(Mcv2Decoder.MODE_PALETTE, Mcv2Decoder.ROOT_SIZE);
+    final byte[] record = new byte[recordLength];
+    final int rootsPerSide = LARGE_FRAME_SIZE / Mcv2Decoder.ROOT_SIZE;
+    final int rootCount = rootsPerSide * rootsPerSide;
+    final Node root = Node.leaf(Mcv2Decoder.MODE_PALETTE, Mcv2Decoder.NO_QUANTIZER, record);
+    final Node[] roots = Mcv2Trees.repeat(root, rootCount);
+    return Mcv2Trees.write(LARGE_FRAME_SIZE, LARGE_FRAME_SIZE, id, reference, Mcv2FrameKind.PREDICTED, List.of(roots));
   }
 
   @Test
@@ -1013,9 +1024,9 @@ final class Mcv2ChannelTest {
 
     channel.send(frame(0, 0, Mcv2FrameKind.KEYFRAME));
     this.server.completeWrites(other);
-    channel.send(frame(1, 0, Mcv2FrameKind.PREDICTED));
+    channel.send(largePredicted(1, 0));
     this.server.completeWrites(other);
-    channel.send(frame(2, 1, Mcv2FrameKind.PREDICTED));
+    channel.send(frame(2, 2, Mcv2FrameKind.KEYFRAME));
     this.server.completeWrites(other);
     final int otherPackets = this.server.getSentPackets(other).size();
     assertEquals(3, otherPackets);

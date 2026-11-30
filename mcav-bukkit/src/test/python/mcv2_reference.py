@@ -781,6 +781,7 @@ def _draw_block(picture: numpy.ndarray, leaf: Leaf, block: numpy.ndarray) -> Non
 class Decoder:
     def __init__(self) -> None:
         self.reference: numpy.ndarray | None = None
+        self.reference_id: int | None = None
         self.frame_id: int | None = None
 
     def accept(self, data: bytes) -> numpy.ndarray:
@@ -789,10 +790,12 @@ class Decoder:
             message: str = "The frame id is not newer under the half-range rule!"
             raise ValueError(message)
 
-        picture: numpy.ndarray = _decode(frame, self.reference, self.frame_id)
-        # The caller may mutate the returned picture without changing the next frame's committed reference.
-        self.reference = picture.copy()
+        picture: numpy.ndarray = _decode(frame, self.reference, self.reference_id)
         self.frame_id = frame.frame_id
+        if frame.keyframe:
+            # The caller may mutate the returned picture without changing the committed keyframe reference.
+            self.reference = picture.copy()
+            self.reference_id = frame.frame_id
 
         return picture
 

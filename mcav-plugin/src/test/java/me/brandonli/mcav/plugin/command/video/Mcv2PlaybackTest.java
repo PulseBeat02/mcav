@@ -79,7 +79,7 @@ final class Mcv2PlaybackTest {
     playback.run();
     final long[] third = this.sent(3);
     assertEquals(2, third[0]);
-    assertEquals(1, third[1]);
+    assertEquals(0, third[1]);
 
     // the fourth run starts the stream over, three ids later
     playback.run();
@@ -133,7 +133,7 @@ final class Mcv2PlaybackTest {
     playback.run();
     final long[] third = this.sent(3);
     assertEquals(0, third[0], "the ids wrap like the clients' unsigned 32-bit sequence");
-    assertEquals(Mcv2Decoder.MAXIMUM_UNSIGNED_INT, third[1]);
+    assertEquals(Mcv2Decoder.MAXIMUM_UNSIGNED_INT - 1, third[1]);
   }
 
   @Test

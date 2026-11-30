@@ -2767,7 +2767,7 @@ final class Mcv2ResultTest {
 
   @Test
   void shouldRecordWhatTheViewersLinksDidWithEachFrame(@TempDir final Path directory) throws Exception {
-    // two viewers with the pack; the first's connection writes nothing, so it falls behind, misses a reference and waits for a keyframe
+    // two viewers with the pack; the first's connection writes nothing, so it falls behind, misses a keyframe and waits for the next one
     final UUID second = UUID.fromString(OTHER_VIEWER_ID);
     this.server.addPlayer(second);
     PacketUtils.initialize();
@@ -2792,8 +2792,8 @@ final class Mcv2ResultTest {
     result.getChannel().update();
     final List<byte[]> frames = List.of(
       Mcv2ChannelTest.frame(0, 0, Mcv2FrameKind.KEYFRAME),
-      Mcv2ChannelTest.frame(1, 0, Mcv2FrameKind.PREDICTED),
-      Mcv2ChannelTest.frame(2, 1, Mcv2FrameKind.PREDICTED),
+      Mcv2ChannelTest.largePredicted(1, 0),
+      Mcv2ChannelTest.frame(2, 2, Mcv2FrameKind.KEYFRAME),
       Mcv2ChannelTest.frame(3, 2, Mcv2FrameKind.PREDICTED),
       Mcv2ChannelTest.frame(4, 4, Mcv2FrameKind.KEYFRAME)
     );
@@ -2840,7 +2840,7 @@ final class Mcv2ResultTest {
   private void sendRecordedFrame(final Mcv2Result result, final Mcv2 encoder, final byte[] frame, final int id, final UUID second)
     throws Exception {
     when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(frame);
-    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(frame.length, id == 0 || id == 4, 1, 1, LAMBDA)));
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(frame.length, id == 0 || id == 2 || id == 4, 1, 1, LAMBDA)));
     if (id == 3) {
       this.server.completeWrites(WITH_PACK);
     }

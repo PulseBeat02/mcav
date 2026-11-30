@@ -51,8 +51,7 @@ final class Mcv2LinkPropertyTest {
   ) {
     final Mcv2Link link = new Mcv2Link(limit);
     link.open();
-    // The client holds only the last decoded picture.
-    long clientLast = -1;
+    long lastKeyframeSent = -1;
     long lastKey = -1;
     long outstanding = 0;
     final List<Long> inFlight = new ArrayList<>();
@@ -71,19 +70,18 @@ final class Mcv2LinkPropertyTest {
         lastKey = id;
       }
       final boolean over = outstanding > (isKeyframe ? Mcv2Link.allowance(limit) : limit);
-      final boolean decodable = isKeyframe || reference == clientLast;
+      final boolean decodable = isKeyframe || reference == lastKeyframeSent;
       final Mcv2FrameKind kind = isKeyframe ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
       final boolean sent = link.offer(id, reference, kind, step.bytes());
-      if (sent && (over || !decodable)) {
+      final boolean expectedSent = !over && decodable;
+      if (sent != expectedSent) {
         return false;
       }
 
-      if (!sent && !over && decodable) {
-        return false;
+      if (sent && isKeyframe) {
+        lastKeyframeSent = id;
       }
-
       if (sent) {
-        clientLast = id;
         outstanding += step.bytes();
         inFlight.add((long) step.bytes());
       }
