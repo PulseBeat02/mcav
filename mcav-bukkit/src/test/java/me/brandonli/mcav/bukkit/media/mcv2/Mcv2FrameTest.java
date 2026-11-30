@@ -496,6 +496,7 @@ final class Mcv2FrameTest {
     final byte[] unboundedKeyframe = unbounded.encode(picture, WIDE_FRAME_WIDTH, FRAME_SIDE, 0);
     assertArrayEquals(expectedFirstKeyframe, unboundedKeyframe);
     assertThrows(IllegalArgumentException.class, () -> unbounded.setFrameLimit(-1));
+    assertThrows(IllegalArgumentException.class, () -> unbounded.setFrameLimit(0, -1));
   }
 
   private static final class Client {

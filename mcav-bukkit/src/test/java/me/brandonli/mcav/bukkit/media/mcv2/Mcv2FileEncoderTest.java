@@ -225,13 +225,14 @@ final class Mcv2FileEncoderTest {
 
   @Test
   void shouldCountTheKeyframesOfTheStreamItWrites() throws Exception {
+    final int width = 2 * MapLayout.MAP_SIZE;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     final Mcv2FileEncoder.Result result;
     try (final Pool budget = new Pool(1)) {
       result = Mcv2FileEncoder.encode(
-        this.repeating(this.checkerboard(WIDTH, HEIGHT), 3),
-        WIDTH,
-        HEIGHT,
+        this.repeating(this.checkerboard(width, MapLayout.MAP_SIZE), 3),
+        width,
+        MapLayout.MAP_SIZE,
         Settings.DEFAULT,
         budget,
         output,
@@ -240,9 +241,12 @@ final class Mcv2FileEncoderTest {
     }
 
     long keyframes = 0;
+    long predictedFrames = 0;
     for (final byte[] frame : frames(output.toByteArray())) {
       if (Mcv2Decoder.parse(frame).isKeyframe()) {
         keyframes++;
+      } else {
+        predictedFrames++;
       }
     }
 
@@ -251,6 +255,8 @@ final class Mcv2FileEncoderTest {
 
     final long countedKeyframes = result.getKeyframes();
     assertEquals(keyframes, countedKeyframes, "the keyframes in the stream of three frames");
+    assertTrue(keyframes > 0, "the stream holds at least one keyframe");
+    assertTrue(predictedFrames > 0, "the stream holds at least one P frame");
   }
 
   @Test
