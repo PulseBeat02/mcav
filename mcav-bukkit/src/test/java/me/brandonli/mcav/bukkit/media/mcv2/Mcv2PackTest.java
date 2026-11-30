@@ -69,6 +69,7 @@ final class Mcv2PackTest {
   private static final String LIBRARY_ENTRY = "assets/mcav/shaders/include/mcv2.glsl";
   private static final String CONFIGURATION_ENTRY = "assets/mcav/shaders/include/mcv2_config.glsl";
   private static final String FIRST_SCREEN_ENTRY = "assets/mcav/shaders/include/mcv2_screen_0.glsl";
+  private static final String FIRST_KEY_SCREEN_ENTRY = "assets/mcav/shaders/include/mcv2_screen_0_key.glsl";
   private static final String SECOND_SCREEN_ENTRY = "assets/mcav/shaders/include/mcv2_screen_1.glsl";
   private static final String ALPHABET_ENTRY = "assets/mcav/shaders/include/mcv2_alphabet.glsl";
   private static final String BOOKS_ENTRY = "assets/mcav/shaders/include/mcv2_books.glsl";
@@ -417,6 +418,25 @@ final class Mcv2PackTest {
 
     final String description = this.describe(entries);
     assertEquals("mcav MCV2 decoder, 2 screens: 320x180, 640x360", description);
+  }
+
+  @Test
+  void shouldDeclareTheKeyBankInOnlyTheKeyScreenConstants() throws IOException {
+    final Mcv2Configuration screen = Mcv2ConfigurationTest.complete()
+      .video(VIDEO_WIDTH, VIDEO_HEIGHT)
+      .pageSlots(3)
+      .streamId(STREAM_ID)
+      .build();
+    final Path zip = this.directory.resolve(PACK_FILE_NAME);
+    Mcv2Pack.write(screen, Mcv2Pack.DebugView.HIDDEN, zip);
+    final Map<String, String> entries = this.read(zip);
+    final String keyBank = entries.get(FIRST_KEY_SCREEN_ENTRY);
+    final boolean declaresTheKeyBank = keyBank.contains("const bool MCV2_KEY_BANK = true;");
+    assertTrue(declaresTheKeyBank, keyBank);
+
+    final String predictedBank = entries.get(FIRST_SCREEN_ENTRY);
+    final boolean declaresThePredictedBank = predictedBank.contains("const bool MCV2_KEY_BANK = false;");
+    assertTrue(declaresThePredictedBank, predictedBank);
   }
 
   @Test

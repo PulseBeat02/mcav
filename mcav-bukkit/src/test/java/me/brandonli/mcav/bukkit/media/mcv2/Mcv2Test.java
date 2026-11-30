@@ -231,6 +231,38 @@ final class Mcv2Test {
   }
 
   @Test
+  void shouldKeepAPFrameWithinItsOwnLimitAboveTheKeyframeLimit() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2.Settings settings = Mcv2.Settings.DEFAULT.withLambda(0);
+      final Mcv2 unlimited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final Mcv2 limited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      limited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      new Random(17).nextBytes(source);
+      final byte[] unrestricted = unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame unrestrictedFrame = Mcv2Decoder.parse(unrestricted);
+      final boolean unrestrictedKeyframe = unrestrictedFrame.isKeyframe();
+      assertFalse(unrestrictedKeyframe);
+
+      final boolean exceedsKeyframeLimit = unrestricted.length > SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(exceedsKeyframeLimit);
+
+      limited.setFrameLimit(SINGLE_BLOCK_KEYFRAME_BYTES, unrestricted.length);
+      final byte[] data = limited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
+      final boolean keyframe = frame.isKeyframe();
+      assertFalse(keyframe);
+
+      final boolean fitsPredictedFrameLimit = data.length <= unrestricted.length;
+      assertTrue(fitsPredictedFrameLimit);
+
+      final boolean exceedsLimitedKeyframeLimit = data.length > SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(exceedsLimitedKeyframeLimit);
+    }
+  }
+
+  @Test
   void shouldSendEveryFrameAsAKeyframeWithoutPSlots() {
     try (final ForkJoinPool pool = new ForkJoinPool(1)) {
       final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);

@@ -33,6 +33,10 @@ final class TransportStripTest {
     PackLayoutTest.packConstants("7u, 9u", "3, 2", "0, 3", "2, 1", 2)
   ).orElseThrow();
 
+  private static final PackLayout MULTIPAGE_LAYOUT = PackLayout.parse(
+    PackLayoutTest.packConstants("7u, 9u", "3, 6", "0, 3", "2, 3", 2)
+  ).orElseThrow();
+
   private static final float[] IDENTITY = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
   // a quarter turn about the y axis, column by column: x becomes -z and z becomes x
@@ -173,6 +177,44 @@ final class TransportStripTest {
     this.assertPixel(strip, first, word & BYTE_MASK, (word >> SECOND_BYTE_SHIFT) & BYTE_MASK, word >> THIRD_BYTE_SHIFT, OPAQUE);
 
     this.assertPixel(strip, 0, 0, 0, 0, 0);
+  }
+
+  @Test
+  void shouldPutASecondKeyframePageAfterItsScreensFirstSlot() {
+    final int[] symbols = MapFixtures.pageSymbols(9, 1, MapFixtures.KEYFRAME_TYPE);
+    final byte[] strip = TransportStrip.build(
+      MULTIPAGE_LAYOUT,
+      WIDTH,
+      List.of(MapFixtures.colors(symbols)),
+      List.of(),
+      IDENTITY,
+      PROJECTION
+    );
+    final int first = 4 * 5 * WIDTH;
+    final int word =
+      symbols[0] | (symbols[1] << SECOND_SYMBOL_SHIFT) | (symbols[2] << THIRD_SYMBOL_SHIFT) | (symbols[3] << FOURTH_SYMBOL_SHIFT);
+    this.assertPixel(strip, first, word & BYTE_MASK, (word >> SECOND_BYTE_SHIFT) & BYTE_MASK, word >> THIRD_BYTE_SHIFT, OPAQUE);
+
+    this.assertPixel(strip, 3 * 5 * WIDTH, 0, 0, 0, 0);
+  }
+
+  @Test
+  void shouldPutASecondPFramePageAfterItsScreensKeyBank() {
+    final int[] symbols = MapFixtures.pageSymbols(9, 1, MapFixtures.P_FRAME_TYPE);
+    final byte[] strip = TransportStrip.build(
+      MULTIPAGE_LAYOUT,
+      WIDTH,
+      List.of(MapFixtures.colors(symbols)),
+      List.of(),
+      IDENTITY,
+      PROJECTION
+    );
+    final int first = 7 * 5 * WIDTH;
+    final int word =
+      symbols[0] | (symbols[1] << SECOND_SYMBOL_SHIFT) | (symbols[2] << THIRD_SYMBOL_SHIFT) | (symbols[3] << FOURTH_SYMBOL_SHIFT);
+    this.assertPixel(strip, first, word & BYTE_MASK, (word >> SECOND_BYTE_SHIFT) & BYTE_MASK, word >> THIRD_BYTE_SHIFT, OPAQUE);
+
+    this.assertPixel(strip, 6 * 5 * WIDTH, 0, 0, 0, 0);
   }
 
   @Test

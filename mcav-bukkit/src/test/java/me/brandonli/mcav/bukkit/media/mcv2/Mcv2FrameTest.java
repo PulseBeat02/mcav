@@ -499,6 +499,12 @@ final class Mcv2FrameTest {
     assertThrows(IllegalArgumentException.class, () -> unbounded.setFrameLimit(0, -1));
   }
 
+  @Test
+  void shouldRefuseANegativeKeyframeLimitWithANonnegativePFrameLimit() {
+    final Mcv2 encoder = this.encoder(Settings.DEFAULT);
+    assertThrows(IllegalArgumentException.class, () -> encoder.setFrameLimit(-1, 0));
+  }
+
   private static final class Client {
 
     private final Mcv2Receiver receiver = new Mcv2Receiver();
