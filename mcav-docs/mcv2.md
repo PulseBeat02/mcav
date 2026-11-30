@@ -326,8 +326,8 @@ Here is the whole trip of one frame, in five steps. The rest of the page goes th
    becomes one 128x128 map, six bits per map pixel. The pages of a frame go out together as map packets, and Minecraft's
    zlib compresses them on the way.
 4. Decode. On the client, the pack's text shaders move the page maps into a strip at the top of the screen, and a post
-   effect reads them back into bytes, checks every page, finds every pixel's data, rebuilds the picture, and keeps it
-   for the next frame to predict from.
+   effect reads them back into bytes, checks every page, finds every pixel's data, rebuilds the picture, and keeps each
+   keyframe for the P frames after it to predict from.
 5. Show. The same post effect draws the picture over the wall of maps, behind anything that stands in front of it.
 
 ## Part 6: The MCV2 format, piece by piece
@@ -661,8 +661,9 @@ can decode it (a keyframe, or a P frame naming the last keyframe that link sent)
 already holding too much unsent video (128 KiB, twice that for a keyframe, by default). A viewer whose connection falls
 behind skips to the next frame they can decode, and the others aren't held back.
 
-A screen has at most 8 page slots, so a frame can be at most 8 × 12,256 = 98,048 bytes on a wall. The encoder knows that
-and keeps every frame inside it (Part 9).
+A screen has at most 8 page slots, so a frame can be at most 8 × 12,256 = 98,048 bytes on a wall. The slots split into a
+key bank for keyframes and a P bank for P frames: 49,024 bytes each at eight slots for pictures up to 3264x3264, and
+85,792 and 12,256 bytes at 4096x4096. The encoder knows that and keeps every frame inside its bank (Part 9).
 
 ## Part 8: Decoding in the shader
 
@@ -1118,6 +1119,13 @@ Here is what one viewer's connection carries for 1080p at 30 frames a second, af
 | Minecraft proxy | 2.08 Mbit/s, VMAF 75.6 | 10.4 Mbit/s, VMAF 33.4 | 125.5 Mbit/s, VMAF 96.9 |
 | Minecraft gameplay | 9.32 Mbit/s, VMAF 73.8 | 10.9 Mbit/s, VMAF 10.9 | 178.3 Mbit/s, VMAF 99.5 |
 
+The MCV2 column uses measurements with P frames that predict from the frame before them; [Part
+11](#part-11-what-i-took-out-and-why) gives the cost of predicting from the last keyframe. Before zlib, a frame at eight
+slots (pictures up to 3264x3264) uses at most 4 pages of 16,384 bytes, so your screen sends each viewer at most 4 ×
+16,384 × 30 = 1,966,080 bytes a second (15.7 Mbit/s) at 30 frames a second. The busiest screen of MCAV's in-game test
+sessions comes to at most about 671 kB/s (5.4 Mbit/s) before zlib, below the dithered wall's 10.4 and 10.9 Mbit/s in the
+table.
+
 The dithered wall under a budget never shows a whole frame, which is why its VMAF is so low; sending every change shows
 the video well, but at a rate no server can give each player.
 
@@ -1194,7 +1202,7 @@ times are the mean GPU time per rendered frame:
 | brings a new keyframe | 5.5 ms | 5.4 ms |
 | brings no new video | 4.4 ms | 4.5 ms |
 
-The decode itself runs once per video frame; on the rendered frames in between, the chain copies the held picture and
+The decode itself runs once per video frame; on the rendered frames in between, the chain copies the shown picture and
 draws it. A game running at 60 frames a second has 16.7 ms for each, so MCV2 takes about a third of that on this GPU,
 and much less on any dedicated graphics card. For comparison, the old MCV2's pack took 7.0, 7.8 and 5.5 ms on the same
 proxy content and 7.6, 8.4 and 5.2 ms on the same gameplay content, decoding the streams of its live search, and 7.2,
@@ -1387,10 +1395,6 @@ burst of 5; a player without the mod sees MCV2 screens as before.
   backend, which was never tested; the window is lower than the transport strip of the screens playing (a small window
   with many screens); or the hidden page frames are out of view: the decoder only runs while one is drawn, so look at
   the wall.
-- The picture freezes and jumps every few seconds. The client draws fewer frames a second than the video has, and a
-  missed frame is repaired only by a keyframe the client draws while it is the newest frame, so the slower the client,
-  the more keyframes it misses too: one that draws a frame every few seconds can show the same picture for minutes. A
-  faster client fixes it, and so does a lower frame rate for the screen (`maximumFrameRate` in the API).
 - The pack doesn't download. Behind Velocity or BungeeCord, set `mcv2.pack.hosting` to `http` with a port the players
   can reach, or to `website`.
 - The screen steps down. Its encoder takes longer than the video gives a frame, and the message says by how much. Give
@@ -1541,7 +1545,7 @@ matter:
 |---|---|---|
 | `settings(Mcv2.Settings)` | `Mcv2.Settings.DEFAULT` | The preset: `DEFAULT` or `FAST` ([presets](#presets)) |
 | `video(width, height)` | the wall's native size, 128 pixels per map | The resolution of the video, up to 4096 on a side; the pack scales it to the wall |
-| `pageSlots(n)` | 8, or one per map of a smaller wall | How many pages a frame may have (8 carry 98,048 bytes); the encoder keeps every frame inside them |
+| `pageSlots(n)` | 8, or one per map of a smaller wall | How many pages a frame may have (8 carry 98,048 bytes); the pages split into a key bank, the larger of `ceil(n / 2)` and the pages of the simplest keyframe but at most `n`, and a P bank of the rest: 4 + 4 at eight slots, 7 + 1 at 4096x4096, 1 + 0 at one slot; the encoder keeps every frame inside them |
 | `maximumFrameRate(framesPerSecond)` | 30 | Sources that paint faster, such as a browser, are thinned to it: a client decodes at most one frame per frame it draws. Encoded frames leave in order, at least one period of this rate apart, so a client drawing at this rate takes in each before the next. Set 0 to turn off both limits |
 | `backlogLimit(bytes)`, `unsentLimit(bytes)` | 128 KiB, 32 KiB | Per-viewer backpressure: a viewer whose connection falls behind skips to the next frame they can decode, without holding back the others ([pages on maps](#part-7-pages-on-maps)) |
 
@@ -1552,9 +1556,12 @@ smaller video sizes it may step down to, and the `resizer` offers a size's pack 
 #### Pre-encoding a file
 
 `Mcv2FileEncoder` encodes a video file ahead of time, inside a budget, into a stream of frames, each written as its
-length (a little-endian 32-bit integer) and its bytes. Every frame fits the page slots a wall of the video's own size
-has by default (one map for every 128x128 pixels, eight slots at most), because a screen drops a frame that doesn't fit,
-and a stream encoded ahead can't send a fresh keyframe to recover. Encode off the main thread:
+length (a little-endian 32-bit integer) and its bytes. Every keyframe fits the key bank and every P frame the P bank of
+the page slots a wall of the video's own size has by default (one map for every 128x128 pixels, eight slots at most),
+and a wall whose P bank is empty gets every frame as a keyframe, because a screen drops a frame that doesn't fit, and a
+stream encoded ahead can't send a fresh keyframe to recover. If you play a stream encoded before P frames predicted from
+the last keyframe, it draws only each keyframe and the P frame after it, so encode the file again. Encode off the main
+thread:
 
 ```java
 import java.io.BufferedOutputStream;
@@ -1610,10 +1617,6 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
 - Missed frames. A client that draws fewer frames than the video has, or takes in two frames before it draws one, never
   shows the frames it misses. Every P frame predicts from the held keyframe, not from the frame before it, so whenever
   the client draws, it shows the newest frame it took in.
-- Keyframe-only video. In my tests, screens created by `/mcav video map` drew only their keyframes: after a player
-  rejoined, the screen showed that player no picture at all; a looping video's picture stayed at the loop's first
-  frames; and a playing video's picture changed only at keyframes, about every four seconds. A screen created by
-  `/mcav vm create` drew the P frames between its keyframes. I haven't found the cause.
 - Sound. The audio web page keeps a little sound buffered, so its sound comes a moment after the wall shows the same
   picture, with MCV2 as with the dithered maps. The plugin doesn't delay the picture to match.
 
@@ -1629,7 +1632,7 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
 | block | a square of pixels a codec codes as one piece |
 | clamp | to force a number into a range: clamp(300, 0, 255) = 255 |
 | codec | an encoder and a decoder for one format |
-| COMPACT | MCV2's leaf mode for a moved copy of the held picture plus a small correction |
+| COMPACT | MCV2's leaf mode for a moved copy of the held keyframe plus a small correction |
 | CRC32 | a 32-bit checksum that changes with almost any damage to the bytes it's computed from |
 | decoder | the program that turns a stream back into pictures |
 | descriptor | one byte per square of the block tree: its mode and quantizer |
@@ -1681,7 +1684,7 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
 | scene cut | a frame where the picture changes completely, such as a cut to another camera |
 | shader | a small program that runs on the GPU |
 | SIMD, vector instructions | processor instructions that do the same operation on several numbers at once |
-| SKIP | MCV2's leaf mode for "the same as the held picture" |
+| SKIP | MCV2's leaf mode for "the same as the held keyframe" |
 | SSIM | structural similarity: a quality score comparing small neighborhoods |
 | superblock | a 32x32 square, the root of one block tree |
 | symbol | six bits of a page, carried by one map pixel |
