@@ -29,7 +29,9 @@ final class TransportStripTest {
   private static final int WIDTH = 854;
 
   // five rows a page at 854 pixels: screen 0 owns slots 0 to 2, screen 1 slots 3 and 4, then a descriptor row each
-  private static final PackLayout LAYOUT = PackLayout.parse(PackLayoutTest.packConstants("7u, 9u", "3, 2", "0, 3", 2)).orElseThrow();
+  private static final PackLayout LAYOUT = PackLayout.parse(
+    PackLayoutTest.packConstants("7u, 9u", "3, 2", "0, 3", "2, 1", 2)
+  ).orElseThrow();
 
   private static final float[] IDENTITY = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
@@ -94,7 +96,7 @@ final class TransportStripTest {
 
   @Test
   void shouldFillTheSlotOfAPageWithFourSymbolsAPixel() {
-    final int[] symbols = MapFixtures.pageSymbols(9, 1);
+    final int[] symbols = MapFixtures.pageSymbols(9, 0, MapFixtures.P_FRAME_TYPE);
     final byte[] strip = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
     final byte[] expected = new byte[ROWS * WIDTH * CHANNELS];
     final int first = 4 * 5 * WIDTH;
@@ -111,7 +113,7 @@ final class TransportStripTest {
 
   @Test
   void shouldFindTheScreenOfAPageByAllThirtyTwoBitsOfItsStream() {
-    final PackLayout layout = PackLayout.parse(PackLayoutTest.packConstants("4294901767u", "1", "0", 1)).orElseThrow();
+    final PackLayout layout = PackLayout.parse(PackLayoutTest.packConstants("4294901767u", "1", "0", "1", 1)).orElseThrow();
     final int[] symbols = MapFixtures.pageSymbols(0xFFFF_0007L, 0);
     final byte[] strip = TransportStrip.build(layout, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
     final int word =
@@ -156,6 +158,51 @@ final class TransportStripTest {
   void shouldLeaveOutAPageOfAnotherStreamOrBeyondItsScreensSlots() {
     final byte[] empty = new byte[ROWS * WIDTH * CHANNELS];
     for (final int[] symbols : List.of(MapFixtures.pageSymbols(8, 0), MapFixtures.pageSymbols(9, 2), MapFixtures.pageSymbols(7, 3))) {
+      final byte[] built = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
+      assertArrayEquals(empty, built);
+    }
+  }
+
+  @Test
+  void shouldPutAPFramePageInTheSlotAfterItsScreensKeyBank() {
+    final int[] symbols = MapFixtures.pageSymbols(7, 0, MapFixtures.P_FRAME_TYPE);
+    final byte[] strip = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
+    final int first = 2 * 5 * WIDTH;
+    final int word =
+      symbols[0] | (symbols[1] << SECOND_SYMBOL_SHIFT) | (symbols[2] << THIRD_SYMBOL_SHIFT) | (symbols[3] << FOURTH_SYMBOL_SHIFT);
+    this.assertPixel(strip, first, word & BYTE_MASK, (word >> SECOND_BYTE_SHIFT) & BYTE_MASK, word >> THIRD_BYTE_SHIFT, OPAQUE);
+
+    this.assertPixel(strip, 0, 0, 0, 0, 0);
+  }
+
+  @Test
+  void shouldLeaveOutAKeyframePageBeyondItsScreensKeyBank() {
+    final byte[] empty = new byte[ROWS * WIDTH * CHANNELS];
+    for (final int[] symbols : List.of(
+      MapFixtures.pageSymbols(7, 2, MapFixtures.KEYFRAME_TYPE),
+      MapFixtures.pageSymbols(9, 1, MapFixtures.KEYFRAME_TYPE)
+    )) {
+      final byte[] built = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
+      assertArrayEquals(empty, built);
+    }
+  }
+
+  @Test
+  void shouldLeaveOutAPFramePageBeyondItsScreensPBank() {
+    final byte[] empty = new byte[ROWS * WIDTH * CHANNELS];
+    for (final int[] symbols : List.of(
+      MapFixtures.pageSymbols(7, 1, MapFixtures.P_FRAME_TYPE),
+      MapFixtures.pageSymbols(9, 1, MapFixtures.P_FRAME_TYPE)
+    )) {
+      final byte[] built = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
+      assertArrayEquals(empty, built);
+    }
+  }
+
+  @Test
+  void shouldLeaveOutAPageWhoseTypeIsNeitherKeyframeNorPFrame() {
+    final byte[] empty = new byte[ROWS * WIDTH * CHANNELS];
+    for (final int[] symbols : List.of(MapFixtures.pageSymbols(7, 0, 2), MapFixtures.pageSymbols(7, 0, 0xFFFF))) {
       final byte[] built = TransportStrip.build(LAYOUT, WIDTH, List.of(MapFixtures.colors(symbols)), List.of(), IDENTITY, PROJECTION);
       assertArrayEquals(empty, built);
     }

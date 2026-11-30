@@ -45,17 +45,19 @@ final class PackLayoutFuzzTest {
     final long[] streams = this.consumeLongs(data, screens, LARGEST_STREAM_TRIED);
     final long[] slots = this.consumeLongs(data, screens, MOST_SLOTS + 1);
     final long[] firstSlots = this.consumeLongs(data, screens, MOST_SCREENS * MOST_SLOTS + 1);
+    final long[] keySlots = this.consumeLongs(data, screens, MOST_SLOTS + 1);
     final String streamsText = this.join(streams, UNSIGNED_SUFFIX);
     final String slotsText = this.join(slots, "");
     final String firstSlotsText = this.join(firstSlots, "");
-    final String packConstants = PackLayoutTest.packConstants(streamsText, slotsText, firstSlotsText, screens);
+    final String keySlotsText = this.join(keySlots, "");
+    final String packConstants = PackLayoutTest.packConstants(streamsText, slotsText, firstSlotsText, keySlotsText, screens);
 
     final Optional<PackLayout> layout = PackLayout.parse(packConstants);
-    final boolean valid = this.isValid(streams, slots, firstSlots);
+    final boolean valid = this.isValid(streams, slots, firstSlots, keySlots);
     final boolean layoutFound = layout.isPresent();
     assertEquals(valid, layoutFound);
 
-    layout.ifPresent(parsed -> this.assertLayout(parsed, streams, slots));
+    layout.ifPresent(parsed -> this.assertLayout(parsed, streams, slots, keySlots));
   }
 
   @FuzzTest(maxDuration = "30s")
@@ -82,10 +84,10 @@ final class PackLayoutFuzzTest {
       .collect(Collectors.joining(SEPARATOR));
   }
 
-  private boolean isValid(final long[] streams, final long[] slots, final long[] firstSlots) {
+  private boolean isValid(final long[] streams, final long[] slots, final long[] firstSlots, final long[] keySlots) {
     final boolean screensInRange = this.isScreenCountInRange(streams.length);
     final boolean streamsInRange = Arrays.stream(streams).allMatch(stream -> stream <= LARGEST_STREAM);
-    return screensInRange && streamsInRange && this.areBackToBack(slots, firstSlots);
+    return screensInRange && streamsInRange && this.areBackToBack(slots, firstSlots) && this.areKeySlotsWithinSlots(slots, keySlots);
   }
 
   private boolean isScreenCountInRange(final int screens) {
@@ -105,7 +107,17 @@ final class PackLayoutFuzzTest {
     return true;
   }
 
-  private void assertLayout(final PackLayout layout, final long[] streams, final long[] slots) {
+  private boolean areKeySlotsWithinSlots(final long[] slots, final long[] keySlots) {
+    for (int screen = 0; screen < slots.length; screen++) {
+      if (keySlots[screen] < 1 || keySlots[screen] > slots[screen]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private void assertLayout(final PackLayout layout, final long[] streams, final long[] slots, final long[] keySlots) {
     final int screens = layout.getScreenCount();
     final long totalSlots = layout.getTotalSlots();
     final long expectedTotalSlots = Arrays.stream(slots).sum();
@@ -115,6 +127,9 @@ final class PackLayoutFuzzTest {
     for (int screen = 0; screen < streams.length; screen++) {
       final int found = layout.findScreen(streams[screen]);
       assertTrue(found >= 0 && found <= screen);
+
+      final int keySlotCount = layout.getKeySlotCount(screen);
+      assertEquals(keySlots[screen], keySlotCount);
     }
   }
 }

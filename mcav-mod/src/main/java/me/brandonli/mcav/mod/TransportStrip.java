@@ -46,11 +46,17 @@ final class TransportStrip {
 
   private static final int SYMBOLS_PER_PIXEL = 4;
 
-  // a page header's stream id and page number: bits 64 to 95 and 128 to 143 of its symbol stream
+  // a page header's frame type, stream id and page number: bits 48 to 63, 64 to 95 and 128 to 143 of its symbol stream
+  private static final int TYPE_BIT = 48;
   private static final int STREAM_BIT = 64;
   private static final int NUMBER_BIT = 128;
 
   private static final int HALF_WORD = 16;
+
+  private static final int KEYFRAME_TYPE = 1;
+  private static final int P_FRAME_TYPE = 0;
+
+  private static final int NO_SLOT = -1;
 
   // the descriptor: "MCV", a version byte, then 28 floats, each in two pixels: three low bytes, then the high one
   private static final int SIGNATURE_RED = 'M';
@@ -154,11 +160,13 @@ final class TransportStrip {
     final long stream = streamLow | (streamHigh << HALF_WORD);
     final int screen = layout.findScreen(stream);
     final int number = readBits(page, NUMBER_BIT, HALF_WORD);
-    if (screen == PackLayout.NO_SCREEN || number >= layout.getSlotCount(screen)) {
+    final int type = readBits(page, TYPE_BIT, HALF_WORD);
+    final int slot = findSlot(layout, screen, type, number);
+    if (slot == NO_SLOT) {
       return;
     }
 
-    final int firstPixel = (layout.getFirstSlot(screen) + number) * PackLayout.getRowsPerPage(width) * width;
+    final int firstPixel = slot * PackLayout.getRowsPerPage(width) * width;
     for (int pixel = 0; pixel < PackLayout.PAGE_PIXELS; pixel++) {
       int word = 0;
       for (int index = 0; index < SYMBOLS_PER_PIXEL; index++) {
@@ -167,6 +175,25 @@ final class TransportStrip {
       }
       writeLowBytes(strip, firstPixel + pixel, word);
     }
+  }
+
+  private static int findSlot(final PackLayout layout, final int screen, final int type, final int number) {
+    if (screen == PackLayout.NO_SCREEN) {
+      return NO_SLOT;
+    }
+
+    final int firstSlot = layout.getFirstSlot(screen);
+    final int keySlots = layout.getKeySlotCount(screen);
+    if (type == KEYFRAME_TYPE && number < keySlots) {
+      return firstSlot + number;
+    }
+
+    final int pFrameSlots = layout.getSlotCount(screen) - keySlots;
+    if (type == P_FRAME_TYPE && number < pFrameSlots) {
+      return firstSlot + keySlots + number;
+    }
+
+    return NO_SLOT;
   }
 
   private static void writeLowBytes(final byte[] strip, final int pixel, final int value) {

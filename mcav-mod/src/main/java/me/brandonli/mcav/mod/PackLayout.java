@@ -48,6 +48,7 @@ final class PackLayout {
   private static final String STREAMS = "uint MCV2_SCREEN_STREAMS";
   private static final String SLOTS = "int MCV2_SCREEN_SLOTS";
   private static final String FIRST_SLOTS = "int MCV2_SCREEN_FIRST_SLOTS";
+  private static final String KEY_SLOTS = "int MCV2_SCREEN_KEY_SLOTS";
 
   // ten digits hold any uint
   private static final String UNSIGNED = "(\\d{1,10})u";
@@ -65,11 +66,13 @@ final class PackLayout {
   private final long[] streams;
   private final int[] slots;
   private final int[] firstSlots;
+  private final int[] keySlots;
 
-  private PackLayout(final long[] streams, final int[] slots, final int[] firstSlots) {
+  private PackLayout(final long[] streams, final int[] slots, final int[] firstSlots, final int[] keySlots) {
     this.streams = streams;
     this.slots = slots;
     this.firstSlots = firstSlots;
+    this.keySlots = keySlots;
   }
 
   // the pack comes from the server: anything the server could not have generated is no layout
@@ -88,17 +91,19 @@ final class PackLayout {
     final long @Nullable [] streams = parseNumbers(packConstants, STREAMS, count, UNSIGNED, MAXIMUM_STREAM);
     final long @Nullable [] slots = parseNumbers(packConstants, SLOTS, count, SIGNED, MAXIMUM_SLOTS);
     final long @Nullable [] firstSlots = parseNumbers(packConstants, FIRST_SLOTS, count, SIGNED, MAXIMUM_SCREENS * MAXIMUM_SLOTS);
-    if (streams == null || slots == null || firstSlots == null) {
+    final long @Nullable [] keySlots = parseNumbers(packConstants, KEY_SLOTS, count, SIGNED, MAXIMUM_SLOTS);
+    if (streams == null || slots == null || firstSlots == null || keySlots == null) {
       return Optional.empty();
     }
 
     final int[] slotCounts = toIntegers(slots);
     final int[] firstSlotIndexes = toIntegers(firstSlots);
-    if (!areSlotsBackToBack(slotCounts, firstSlotIndexes)) {
+    final int[] keySlotCounts = toIntegers(keySlots);
+    if (!areSlotsBackToBack(slotCounts, firstSlotIndexes) || !areKeySlotsWithinSlots(slotCounts, keySlotCounts)) {
       return Optional.empty();
     }
 
-    final PackLayout layout = new PackLayout(streams, slotCounts, firstSlotIndexes);
+    final PackLayout layout = new PackLayout(streams, slotCounts, firstSlotIndexes, keySlotCounts);
     return Optional.of(layout);
   }
 
@@ -152,6 +157,16 @@ final class PackLayout {
     return true;
   }
 
+  private static boolean areKeySlotsWithinSlots(final int[] slots, final int[] keySlots) {
+    for (int screen = 0; screen < slots.length; screen++) {
+      if (keySlots[screen] < 1 || keySlots[screen] > slots[screen]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   int getStripRows(final int width) {
     return this.getTotalSlots() * getRowsPerPage(width) + this.getScreenCount();
   }
@@ -178,6 +193,10 @@ final class PackLayout {
     return this.firstSlots[screen];
   }
 
+  int getKeySlotCount(final int screen) {
+    return this.keySlots[screen];
+  }
+
   int getScreenCount() {
     return this.streams.length;
   }
@@ -199,7 +218,8 @@ final class PackLayout {
     return (
       Arrays.equals(this.streams, layout.streams) &&
       Arrays.equals(this.firstSlots, layout.firstSlots) &&
-      Arrays.equals(this.slots, layout.slots)
+      Arrays.equals(this.slots, layout.slots) &&
+      Arrays.equals(this.keySlots, layout.keySlots)
     );
   }
 
@@ -208,7 +228,8 @@ final class PackLayout {
     final int streamsHash = Arrays.hashCode(this.streams);
     final int slotsHash = Arrays.hashCode(this.slots);
     final int firstSlotsHash = Arrays.hashCode(this.firstSlots);
-    return Objects.hash(streamsHash, slotsHash, firstSlotsHash);
+    final int keySlotsHash = Arrays.hashCode(this.keySlots);
+    return Objects.hash(streamsHash, slotsHash, firstSlotsHash, keySlotsHash);
   }
 
   @Override
@@ -217,6 +238,7 @@ final class PackLayout {
       .add("streams", Arrays.toString(this.streams))
       .add("slots", Arrays.toString(this.slots))
       .add("firstSlots", Arrays.toString(this.firstSlots))
+      .add("keySlots", Arrays.toString(this.keySlots))
       .toString();
   }
 }

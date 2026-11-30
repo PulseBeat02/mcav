@@ -29,7 +29,9 @@ import org.junit.jupiter.api.Tag;
 @Tag("fuzz")
 final class TransportStripFuzzTest {
 
-  private static final PackLayout LAYOUT = PackLayout.parse(PackLayoutTest.packConstants("7u, 9u", "3, 2", "0, 3", 2)).orElseThrow();
+  private static final PackLayout LAYOUT = PackLayout.parse(
+    PackLayoutTest.packConstants("7u, 9u", "3, 2", "0, 3", "3, 2", 2)
+  ).orElseThrow();
 
   private static final int CHANNELS = 4;
 
