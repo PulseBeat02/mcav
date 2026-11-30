@@ -91,7 +91,7 @@ final class Mcv2LinkTest {
   }
 
   @Test
-  void shouldWaitForTheNextKeyframeWhenFramesPredictFromTheFrameBefore() {
+  void shouldResumeFromTheLastKeyframeAfterHoldingBackAPFrame() {
     final Mcv2Link link = new Mcv2Link(100);
     link.open();
     final boolean sentKeyframe = link.offer(0, 0, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
@@ -99,21 +99,25 @@ final class Mcv2LinkTest {
 
     final boolean sentPredicted = link.offer(1, 0, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
     assertTrue(sentPredicted);
-    // 120 bytes not yet written: frame 2 is held back, and 3 predicts from 2, which the viewer lacks
-    final boolean sentHeldBack = link.offer(2, 1, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+
+    final boolean sentHeldBack = link.offer(2, 0, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
     assertFalse(sentHeldBack);
 
     link.releaseBacklog(120);
-    final boolean sentFromMissing = link.offer(3, 2, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    final boolean sentFromKeyframe = link.offer(3, 0, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentFromKeyframe);
+
+    final boolean sentFromMissing = link.offer(4, 2, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
     assertFalse(sentFromMissing);
 
-    final boolean sentFromUndecodable = link.offer(4, 3, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    final boolean sentFromUndecodable = link.offer(5, 4, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
     assertFalse(sentFromUndecodable);
 
-    final boolean sentNextKeyframe = link.offer(5, 5, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
+    link.releaseBacklog(FRAME_BYTES);
+    final boolean sentNextKeyframe = link.offer(6, 6, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
     assertTrue(sentNextKeyframe);
 
-    final boolean sentAfterKeyframe = link.offer(6, 5, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    final boolean sentAfterKeyframe = link.offer(7, 6, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
     assertTrue(sentAfterKeyframe);
 
     final long behind = link.getBehind();
@@ -123,11 +127,11 @@ final class Mcv2LinkTest {
     assertEquals(2, undecodable);
 
     final long sent = link.getSent();
-    assertEquals(4, sent);
+    assertEquals(5, sent);
   }
 
   @Test
-  void shouldRefuseAnOlderKeyframeAfterSendingAPredictedFrame() {
+  void shouldAdmitTheHeldKeyframeAndRefuseAPredictedFrameAsAReference() {
     final Mcv2Link link = new Mcv2Link(LINK_LIMIT);
     link.open();
     final boolean sentKeyframe = link.offer(10, 10, Mcv2FrameKind.KEYFRAME, 1);
@@ -137,22 +141,79 @@ final class Mcv2LinkTest {
     assertTrue(sentPredicted);
 
     final boolean decodesFromKeyframe = link.canDecode(Mcv2FrameKind.PREDICTED, 10);
-    assertFalse(decodesFromKeyframe);
+    assertTrue(decodesFromKeyframe);
 
     final boolean sentFromKeyframe = link.offer(12, 10, Mcv2FrameKind.PREDICTED, 1);
-    assertFalse(sentFromKeyframe);
+    assertTrue(sentFromKeyframe);
 
     final boolean decodesFromPredicted = link.canDecode(Mcv2FrameKind.PREDICTED, 11);
-    assertTrue(decodesFromPredicted);
+    assertFalse(decodesFromPredicted);
 
     final boolean sentFromPredicted = link.offer(13, 11, Mcv2FrameKind.PREDICTED, 1);
-    assertTrue(sentFromPredicted);
+    assertFalse(sentFromPredicted);
 
     final long undecodable = link.getUndecodable();
     assertEquals(1, undecodable);
 
     final long sent = link.getSent();
     assertEquals(3, sent);
+  }
+
+  @Test
+  void shouldAdmitPFramesThatReferenceTheLastKeyframe() {
+    final Mcv2Link link = new Mcv2Link(LINK_LIMIT);
+    link.open();
+    final boolean sentKeyframe = link.offer(0xFFFFFFFEL, 0xFFFFFFFEL, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
+    assertTrue(sentKeyframe);
+
+    final boolean sentBeforeWrap = link.offer(0xFFFFFFFFL, 0xFFFFFFFEL, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentBeforeWrap);
+
+    final boolean sentAtWrap = link.offer(0, 0xFFFFFFFEL, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentAtWrap);
+
+    final boolean sentAfterWrap = link.offer(1, 0xFFFFFFFEL, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentAfterWrap);
+
+    final long sent = link.getSent();
+    assertEquals(4, sent);
+
+    final long expectedBacklog = FRAME_BYTES * 4;
+    final long backlog = link.getBacklog();
+    assertEquals(expectedBacklog, backlog);
+  }
+
+  @Test
+  void shouldRefuseAPFrameOfAnOlderKeyframe() {
+    final Mcv2Link link = new Mcv2Link(LINK_LIMIT);
+    link.open();
+    final boolean sentOldKeyframe = link.offer(10, 10, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
+    assertTrue(sentOldKeyframe);
+
+    final boolean sentNewKeyframe = link.offer(12, 12, Mcv2FrameKind.KEYFRAME, FRAME_BYTES);
+    assertTrue(sentNewKeyframe);
+
+    final boolean sentPredicted = link.offer(13, 12, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentPredicted);
+
+    final boolean decodesFromOldKeyframe = link.canDecode(Mcv2FrameKind.PREDICTED, 10);
+    assertFalse(decodesFromOldKeyframe);
+
+    final boolean sentFromOldKeyframe = link.offer(14, 10, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertFalse(sentFromOldKeyframe);
+
+    final boolean sentFromNewKeyframe = link.offer(15, 12, Mcv2FrameKind.PREDICTED, FRAME_BYTES);
+    assertTrue(sentFromNewKeyframe);
+
+    final long undecodable = link.getUndecodable();
+    assertEquals(1, undecodable);
+
+    final long sent = link.getSent();
+    assertEquals(4, sent);
+
+    final long expectedBacklog = FRAME_BYTES * 4;
+    final long backlog = link.getBacklog();
+    assertEquals(expectedBacklog, backlog);
   }
 
   @Test

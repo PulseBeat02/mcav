@@ -242,8 +242,9 @@ final class Mcv2ResultTest {
 
   @Test
   void shouldEncodeForViewersWithThePackAndDitherForTheOthers() throws InterruptedException {
-    final Mcv2Channel channel = new Mcv2Channel(this.configuration, this.viewers, this.screen);
-    final Mcv2Result result = new Mcv2Result(this.configuration, channel, this.algorithm);
+    final Mcv2Configuration configuration = this.twoSlotConfiguration();
+    final Mcv2Channel channel = new Mcv2Channel(configuration, this.viewers, this.screen);
+    final Mcv2Result result = new Mcv2Result(configuration, channel, this.algorithm);
     try {
       final List<byte[]> heard = new CopyOnWriteArrayList<>();
       result.setFrameListener(heard::add);
@@ -281,7 +282,7 @@ final class Mcv2ResultTest {
 
       final List<Packet<?>> packets = this.server.getSentPackets(WITH_PACK);
       final int lastMapId = MapPackets.unbundle(packets.getLast()).getFirst().mapId().id();
-      assertEquals(PAGE_MAP, lastMapId);
+      assertEquals(PAGE_MAP + 1, lastMapId);
 
       final Mcv2Channel resultChannel = result.getChannel();
       assertSame(channel, resultChannel);
@@ -297,6 +298,23 @@ final class Mcv2ResultTest {
     }
 
     verify(this.screen).remove();
+  }
+
+  private Mcv2Configuration twoSlotConfiguration() {
+    return Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK, WITHOUT))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(2)
+      .rows(1)
+      .video(64, 32)
+      .pageMap(PAGE_MAP)
+      // one preset, so the pacer steps only frame rates and sizes; the tests of the preset ladder give their own
+      .settings(Settings.FAST)
+      // every frame the tests give is the screen's; the rate is tested on its own
+      .maximumFrameRate(0)
+      .build();
   }
 
   private void openViewerLinks(final UUID... viewers) {
@@ -358,7 +376,7 @@ final class Mcv2ResultTest {
 
   @Test
   void shouldSendTheLastPictureAgainAsAKeyframeOnceTheFramesStop() throws InterruptedException {
-    final Mcv2Result result = this.result(this.configuration, this.algorithm);
+    final Mcv2Result result = this.result(this.twoSlotConfiguration(), this.algorithm);
     try {
       result.start();
       final ImageBuffer frame = Images.solid(64, 32, FRAME_COLOR);
@@ -1032,7 +1050,7 @@ final class Mcv2ResultTest {
     result.setFrameListener(heard::add);
     result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
     verify(encoder).requestKeyframe();
-    verify(encoder).setFrameLimit(TransportPages.capacity());
+    verify(encoder).setFrameLimit(TransportPages.capacity(), 0);
     assertEquals(List.of(), heard, "a frame that is not sent is not heard");
 
     final long dropped = result.getStatistics().getDropped();
@@ -1040,6 +1058,126 @@ final class Mcv2ResultTest {
 
     final long frames = result.getStatistics().getFrames();
     assertEquals(0, frames);
+  }
+
+  @Test
+  void shouldGiveTheEncoderTheByteBudgetOfThePFrameSlots() throws InterruptedException {
+    final Mcv2Configuration fourColumnConfiguration = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(4)
+      .rows(1)
+      .video(128, 128)
+      .pageMap(PAGE_MAP)
+      .pageSlots(4)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result result = this.result(fourColumnConfiguration, null);
+    final Mcv2 encoder = mock(Mcv2.class);
+    when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(Mcv2Trees.twoPagesPredicted());
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, false, 1, 1, LAMBDA)));
+    result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+
+    verify(encoder).setFrameLimit(2 * TransportPages.capacity(), 2 * TransportPages.capacity());
+  }
+
+  @Test
+  void shouldEncodeOnlyKeyframesForAScreenWithoutPSlots() throws InterruptedException {
+    final Mcv2Configuration narrow = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(1)
+      .rows(1)
+      .pageMap(PAGE_MAP)
+      .pageSlots(1)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result result = this.result(narrow, null);
+    final Mcv2 encoder = mock(Mcv2.class);
+    when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(Mcv2ChannelTest.large());
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, true, 1, 1, LAMBDA)));
+    result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+    verify(encoder).setKeyframesOnly(true);
+
+    final Mcv2Configuration threeColumnConfiguration = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(3)
+      .rows(1)
+      .video(128, 128)
+      .pageMap(PAGE_MAP)
+      .pageSlots(3)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result predictingResult = this.result(threeColumnConfiguration, null);
+    final Mcv2 predictingEncoder = mock(Mcv2.class);
+    when(predictingEncoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(Mcv2ChannelTest.large());
+    when(predictingEncoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, true, 1, 1, LAMBDA)));
+    predictingResult.send(predictingEncoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+    verify(predictingEncoder).setKeyframesOnly(false);
+  }
+
+  @Test
+  void shouldWarnThatAKeyframeNeedsMorePagesThanTheKeyBankHas() throws InterruptedException {
+    final Mcv2Configuration narrow = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(1)
+      .rows(1)
+      .pageMap(PAGE_MAP)
+      .pageSlots(1)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result result = this.result(narrow, null);
+    final Mcv2 encoder = mock(Mcv2.class);
+    final byte[] frame = Mcv2ChannelTest.large();
+    when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(frame);
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, true, 1, 1, LAMBDA)));
+    result.getChannel().requestKeyframe();
+    try (final LogCapture logs = LogCapture.capture(Mcv2Result.class)) {
+      result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+      final String expected = "MCV2 frame 0 of %s bytes needs more than the key bank's 1 page slots; it is not sent.".formatted(
+        frame.length
+      );
+      final boolean warned = logs.getEvents().stream().map(LogCapture.RecordedEvent::getMessage).anyMatch(expected::equals);
+      assertTrue(warned);
+    }
+  }
+
+  @Test
+  void shouldWarnThatAPFrameNeedsMorePagesThanThePBankHas() throws InterruptedException {
+    final Mcv2Configuration threeColumnConfiguration = Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(mock(World.class), 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(3)
+      .rows(1)
+      .video(128, 128)
+      .pageMap(PAGE_MAP)
+      .pageSlots(3)
+      .maximumFrameRate(0)
+      .build();
+    final Mcv2Result result = this.result(threeColumnConfiguration, null);
+    final Mcv2 encoder = mock(Mcv2.class);
+    final byte[] frame = Mcv2Trees.twoPagesPredicted();
+    when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(frame);
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(1, false, 1, 1, LAMBDA)));
+    result.getChannel().requestKeyframe();
+    try (final LogCapture logs = LogCapture.capture(Mcv2Result.class)) {
+      result.send(encoder, new Mcv2Result.Arrival(new byte[128 * 128 * 3], 128, 128, 0, Mcv2Pacer.Preset.ONLY), 0);
+      final String expected = "MCV2 frame 0 of %s bytes needs more than the P bank's 1 page slots; it is not sent.".formatted(frame.length);
+      final boolean warned = logs.getEvents().stream().map(LogCapture.RecordedEvent::getMessage).anyMatch(expected::equals);
+      assertTrue(warned);
+    }
   }
 
   @Test
@@ -2767,7 +2905,7 @@ final class Mcv2ResultTest {
 
   @Test
   void shouldRecordWhatTheViewersLinksDidWithEachFrame(@TempDir final Path directory) throws Exception {
-    // two viewers with the pack; the first's connection writes nothing, so it falls behind, misses a reference and waits for a keyframe
+    // two viewers with the pack; the first's connection writes nothing, so it falls behind, misses a keyframe and waits for the next one
     final UUID second = UUID.fromString(OTHER_VIEWER_ID);
     this.server.addPlayer(second);
     PacketUtils.initialize();
@@ -2777,7 +2915,7 @@ final class Mcv2ResultTest {
       .origin(new Location(mock(World.class), 0, 64, 0))
       .facing(BlockFace.SOUTH)
       .map(WALL_MAP)
-      .columns(1)
+      .columns(2)
       .rows(1)
       .pageMap(PAGE_MAP)
       .backlogLimit(200)
@@ -2792,8 +2930,8 @@ final class Mcv2ResultTest {
     result.getChannel().update();
     final List<byte[]> frames = List.of(
       Mcv2ChannelTest.frame(0, 0, Mcv2FrameKind.KEYFRAME),
-      Mcv2ChannelTest.frame(1, 0, Mcv2FrameKind.PREDICTED),
-      Mcv2ChannelTest.frame(2, 1, Mcv2FrameKind.PREDICTED),
+      Mcv2ChannelTest.largePredicted(1, 0),
+      Mcv2ChannelTest.frame(2, 2, Mcv2FrameKind.KEYFRAME),
       Mcv2ChannelTest.frame(3, 2, Mcv2FrameKind.PREDICTED),
       Mcv2ChannelTest.frame(4, 4, Mcv2FrameKind.KEYFRAME)
     );
@@ -2840,7 +2978,7 @@ final class Mcv2ResultTest {
   private void sendRecordedFrame(final Mcv2Result result, final Mcv2 encoder, final byte[] frame, final int id, final UUID second)
     throws Exception {
     when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenReturn(frame);
-    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(frame.length, id == 0 || id == 4, 1, 1, LAMBDA)));
+    when(encoder.getStatistics()).thenReturn(Optional.of(Mcv2.Statistics.of(frame.length, id == 0 || id == 2 || id == 4, 1, 1, LAMBDA)));
     if (id == 3) {
       this.server.completeWrites(WITH_PACK);
     }
@@ -3623,7 +3761,7 @@ final class Mcv2ResultTest {
     final AtomicInteger frames = new AtomicInteger();
     doAnswer(_ -> this.awaitSecondFrame(frames, inSecondFrame, secondFrameMayGoOn))
       .when(encoder)
-      .setFrameLimit(anyInt());
+      .setFrameLimit(anyInt(), anyInt());
     final Mcv2.Encoded encoded = this.completedFrame(Mcv2FrameKind.KEYFRAME);
     when(encoder.finish(first)).thenReturn(encoded);
     final Mcv2Channel original = new Mcv2Channel(fast, this.viewers, this.screen);

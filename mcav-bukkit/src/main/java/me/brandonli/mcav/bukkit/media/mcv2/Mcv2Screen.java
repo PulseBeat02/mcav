@@ -352,7 +352,7 @@ public final class Mcv2Screen {
     final int facing = this.configuration.getFacingCode();
     final int streamLow = (int) (this.configuration.getStreamId() % MapAlphabet.SIZE);
     final int streamHigh = (int) (this.configuration.getStreamId() / MapAlphabet.SIZE);
-    final List<MapTilePatch> patches = new ArrayList<>(columns * rows);
+    final List<MapTilePatch> patches = new ArrayList<>();
     for (int row = 0; row < rows; row++) {
       for (int column = 0; column < columns; column++) {
         final byte[] symbols = this.signedSymbols();

@@ -49,12 +49,13 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * <p>The pack overrides the core text shaders, which draw maps, so the maps that carry pages and anchors are moved into
  * a strip at the top of the screen: each screen owns a run of page slots there, found by the stream id its pages and
  * anchors carry, and an anchor descriptor row after the slots. It replaces the entity outline post chain with, for
- * every screen, passes that read its part of the strip, check every page's CRC, decode the v3 frame into one persistent
- * picture, and draw the picture onto the screen's wall. The pass sources are fixed; what depends on the screens is
- * generated: each screen's copy of its passes, with its video size, page slots and place in the strip, the table of the
- * screens' streams, the outline color of the page frames, and the map colors of the transport alphabet (from this
- * server's map palette, which is the client's). All decoding logic is in one shader include; pass files only select
- * its stage.
+ * every screen, passes that read its part of the strip, check every page's CRC, decode its keyframe pages from a key
+ * bank of its page slots into a held key picture, decode its P frame pages from the rest of its slots against that
+ * key into the shown picture, and draw the picture onto the screen's wall. The pass sources are fixed; what depends
+ * on the screens is generated: each screen's copy of its passes, with its video size, page slots, key slots and place
+ * in the strip, its key-bank copies of the bytes, CRC, pages and status passes, the table of the screens' streams,
+ * the outline color of the page frames, and the map colors of the transport alphabet (from this server's map palette,
+ * which is the client's). All decoding logic is in one shader include; pass files only select its stage.
  *
  * <p>Writing performs synchronous resource reads and archive creation. Run it off the main thread with stable
  * configuration inputs, and keep the resulting file available for the chosen hosting strategy.
@@ -108,6 +109,7 @@ public final class Mcv2Pack {
   private static final String INCLUDE_DIRECTIVE_SUFFIX = ">";
 
   private static final String SCREEN_INCLUDE_PREFIX = "mcv2_screen_";
+  private static final String KEY_INCLUDE_SUFFIX = "_key";
   private static final String GLSL_EXTENSION = ".glsl";
 
   private static final String CONFIGURATION_INCLUDE = "mcv2_config.glsl";
@@ -117,6 +119,8 @@ public final class Mcv2Pack {
   private static final String MANIFEST_FILE = "mcav_mcv2.json";
 
   private static final String SCREEN_DIRECTORY_PREFIX = "s";
+
+  private static final String KEY_DIRECTORY = "key";
 
   private static final String PATH_SEPARATOR = "/";
 
@@ -138,10 +142,6 @@ public final class Mcv2Pack {
   );
 
   private static final List<String> SCREEN_FILES = List.of(
-    "mcv2_bytes.fsh",
-    "mcv2_crc.fsh",
-    "mcv2_pages.fsh",
-    "mcv2_status.fsh",
     "mcv2_resolve.fsh",
     "mcv2_decode.vsh",
     "mcv2_decode.fsh",
@@ -149,6 +149,8 @@ public final class Mcv2Pack {
     "mcv2_screen.vsh",
     "mcv2_screen.fsh"
   );
+
+  private static final List<String> BANK_FILES = List.of("mcv2_bytes.fsh", "mcv2_crc.fsh", "mcv2_pages.fsh", "mcv2_status.fsh");
 
   private static final int BYTES_WIDTH = 128;
 
@@ -254,14 +256,16 @@ public final class Mcv2Pack {
     int debugTop = 0;
     for (int screen = 0; screen < screens.size(); screen++) {
       final Mcv2Configuration configuration = screens.get(screen);
-      for (final String file : SCREEN_FILES) {
-        pack.data(
-          POST + SCREEN_DIRECTORY_PREFIX + screen + PATH_SEPARATOR + file,
-          screenCopy(resource(POST + file), screen).getBytes(StandardCharsets.UTF_8)
-        );
-      }
-      final String include = screenConstants(configuration, screen, firstSlot, debugTop);
+      final String directory = POST + SCREEN_DIRECTORY_PREFIX + screen + PATH_SEPARATOR;
+      final String includeName = screenInclude(screen);
+      writeScreenCopies(pack, BANK_FILES, directory, includeName);
+      writeScreenCopies(pack, SCREEN_FILES, directory, includeName);
+      final String keyIncludeName = screenInclude(screen, PageBank.KEY);
+      writeScreenCopies(pack, BANK_FILES, directory + KEY_DIRECTORY + PATH_SEPARATOR, keyIncludeName);
+      final String include = screenConstants(configuration, screen, firstSlot, debugTop, PageBank.PREDICTED);
       pack.data(INCLUDE + screenInclude(screen), include.getBytes(StandardCharsets.UTF_8));
+      final String keyInclude = screenConstants(configuration, screen, firstSlot, debugTop, PageBank.KEY);
+      pack.data(INCLUDE + keyIncludeName, keyInclude.getBytes(StandardCharsets.UTF_8));
       firstSlot += configuration.getPageSlots();
       debugTop += Math.max(configuration.getVideoHeight(), DEBUG_SQUARES) + DEBUG_GAP;
     }
@@ -271,6 +275,17 @@ public final class Mcv2Pack {
     pack.data(INCLUDE + ALPHABET_INCLUDE, alphabet(palette()).getBytes(StandardCharsets.UTF_8));
     pack.data(MANIFEST_FILE, manifest(screens).getBytes(StandardCharsets.UTF_8));
     pack.zip(archivePath);
+  }
+
+  private static void writeScreenCopies(
+    final SimpleResourcePack pack,
+    final List<String> files,
+    final String directory,
+    final String include
+  ) {
+    for (final String file : files) {
+      pack.data(directory + file, screenCopy(resource(POST + file), include).getBytes(StandardCharsets.UTF_8));
+    }
   }
 
   private static void checkScreens(final List<Mcv2Configuration> screens) {
@@ -311,14 +326,19 @@ public final class Mcv2Pack {
   }
 
   private static String screenInclude(final int screen) {
-    return SCREEN_INCLUDE_PREFIX + screen + GLSL_EXTENSION;
+    return screenInclude(screen, PageBank.PREDICTED);
   }
 
-  static String screenCopy(final byte[] source, final int screen) {
+  private static String screenInclude(final int screen, final PageBank bank) {
+    final String suffix = bank == PageBank.KEY ? KEY_INCLUDE_SUFFIX : "";
+    return SCREEN_INCLUDE_PREFIX + screen + suffix + GLSL_EXTENSION;
+  }
+
+  static String screenCopy(final byte[] source, final String include) {
     final String text = new String(source, StandardCharsets.UTF_8);
     Preconditions.checkState(text.contains(SCREEN_INCLUDE), "A screen's pass must include mcv2_screen.glsl!");
 
-    return text.replace(SCREEN_INCLUDE, INCLUDE_DIRECTIVE_PREFIX + screenInclude(screen) + INCLUDE_DIRECTIVE_SUFFIX);
+    return text.replace(SCREEN_INCLUDE, INCLUDE_DIRECTIVE_PREFIX + include + INCLUDE_DIRECTIVE_SUFFIX);
   }
 
   private static String postChain(final List<Mcv2Configuration> screens) {
@@ -383,6 +403,7 @@ public final class Mcv2Pack {
     final int color = screens.getFirst().getOutlineColor().value();
     final StringBuilder streams = new StringBuilder();
     final StringBuilder slots = new StringBuilder();
+    final StringBuilder keySlots = new StringBuilder();
     final StringBuilder firsts = new StringBuilder();
     int total = 0;
     for (int screen = 0; screen < count; screen++) {
@@ -390,6 +411,7 @@ public final class Mcv2Pack {
       final String separator = screen == 0 ? "" : LIST_SEPARATOR;
       streams.append(separator).append(configuration.getStreamId()).append(UNSIGNED_SUFFIX);
       slots.append(separator).append(configuration.getPageSlots());
+      keySlots.append(separator).append(configuration.getKeySlots());
       firsts.append(separator).append(total);
       total += configuration.getPageSlots();
     }
@@ -402,6 +424,7 @@ public final class Mcv2Pack {
         "const int MCV2_TOTAL_SLOTS = %s;".formatted(total),
         "const uint MCV2_SCREEN_STREAMS[%s] = uint[%s](%s);".formatted(count, count, streams),
         "const int MCV2_SCREEN_SLOTS[%s] = int[%s](%s);".formatted(count, count, slots),
+        "const int MCV2_SCREEN_KEY_SLOTS[%s] = int[%s](%s);".formatted(count, count, keySlots),
         "const int MCV2_SCREEN_FIRST_SLOTS[%s] = int[%s](%s);".formatted(count, count, firsts),
         "const bool MCV2_DEBUG_VIEW = %s;".formatted(debugView == DebugView.SHOWN),
         "const ivec3 MCV2_OUTLINE_COLOR = ivec3(%s, %s, %s);".formatted(
@@ -414,13 +437,21 @@ public final class Mcv2Pack {
     );
   }
 
-  private static String screenConstants(final Mcv2Configuration configuration, final int screen, final int firstSlot, final int debugTop) {
+  private static String screenConstants(
+    final Mcv2Configuration configuration,
+    final int screen,
+    final int firstSlot,
+    final int debugTop,
+    final PageBank bank
+  ) {
     return guarded(
       SCREEN_GUARD,
       String.join(
         LINE_SEPARATOR,
         "const int MCV2_SCREEN_INDEX = %s;".formatted(screen),
         "const int MCV2_PAGE_SLOTS = %s;".formatted(configuration.getPageSlots()),
+        "const bool MCV2_KEY_BANK = %s;".formatted(bank == PageBank.KEY),
+        "const int MCV2_KEY_SLOTS = %s;".formatted(configuration.getKeySlots()),
         "const int MCV2_FIRST_SLOT = %s;".formatted(firstSlot),
         "const uint MCV2_STREAM_ID = %su;".formatted(configuration.getStreamId()),
         "const int MCV2_VIDEO_WIDTH = %s;".formatted(configuration.getVideoWidth()),
@@ -529,11 +560,17 @@ public final class Mcv2Pack {
       screen.addProperty("video_width", configuration.getVideoWidth());
       screen.addProperty("video_height", configuration.getVideoHeight());
       screen.addProperty("page_slots", configuration.getPageSlots());
+      screen.addProperty("key_slots", configuration.getKeySlots());
       list.add(screen);
     }
 
     manifest.add("screens", list);
     return GSON.toJson(manifest);
+  }
+
+  private enum PageBank {
+    KEY,
+    PREDICTED,
   }
 
   /**

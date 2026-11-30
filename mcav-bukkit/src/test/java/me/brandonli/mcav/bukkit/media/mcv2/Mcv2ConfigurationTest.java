@@ -587,4 +587,49 @@ final class Mcv2ConfigurationTest {
     final String message = refused.getMessage();
     assertEquals("A wall of 4 maps cannot carry 5 page slots: one page frame hangs behind each map!", message);
   }
+
+  @Test
+  void shouldSplitTheSlotsIntoTwoBanks() {
+    final int eightSlotKeySlots = complete().columns(4).rows(2).pageSlots(8).build().getKeySlots();
+    assertEquals(4, eightSlotKeySlots);
+
+    final int threeSlotKeySlots = complete().columns(3).rows(1).pageSlots(3).build().getKeySlots();
+    assertEquals(2, threeSlotKeySlots);
+
+    final int threeSlotPredictedSlots = complete().columns(3).rows(1).pageSlots(3).build().getPredictedSlots();
+    assertEquals(1, threeSlotPredictedSlots);
+
+    final int twoSlotKeySlots = complete().columns(2).rows(1).pageSlots(2).build().getKeySlots();
+    assertEquals(1, twoSlotKeySlots);
+  }
+
+  @Test
+  void shouldLeaveAOneSlotScreenWithoutAPBank() {
+    final Mcv2Configuration configuration = complete().columns(1).rows(1).build();
+    final int pageSlots = configuration.getPageSlots();
+    final int keySlots = configuration.getKeySlots();
+    final int predictedSlots = pageSlots - keySlots;
+    assertEquals(0, predictedSlots);
+  }
+
+  @Test
+  void shouldGrowTheKeyBankForTheTrivialKeyframe() {
+    final int scaledKeySlots = complete().columns(63).rows(63).video(4096, 4096).pageSlots(8).build().getKeySlots();
+    assertEquals(7, scaledKeySlots);
+
+    final int nativeKeySlots = complete().columns(32).rows(32).pageSlots(8).build().getKeySlots();
+    assertEquals(7, nativeKeySlots);
+
+    final int fourSlotKeySlots = complete().columns(32).rows(32).pageSlots(4).build().getKeySlots();
+    assertEquals(4, fourSlotKeySlots);
+  }
+
+  @Test
+  void shouldGrowTheKeyBankOnlyPastFourPages() {
+    final int fourPageKeySlots = complete().columns(23).rows(29).video(2912, 3712).pageSlots(8).build().getKeySlots();
+    assertEquals(4, fourPageKeySlots);
+
+    final int fivePageKeySlots = complete().columns(23).rows(29).video(2944, 3712).pageSlots(8).build().getKeySlots();
+    assertEquals(5, fivePageKeySlots);
+  }
 }

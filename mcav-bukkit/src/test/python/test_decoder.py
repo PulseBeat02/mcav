@@ -200,6 +200,16 @@ class StreamTest(unittest.TestCase):
         frame_id = decoder.frame_id
         self.assertEqual(mcv2_reference.ID_HALF_RANGE - 1, frame_id)
 
+    def test_should_predict_every_p_frame_from_the_last_keyframe(self) -> None:
+        decoder: Decoder = Decoder()
+        keyframe: numpy.ndarray = decoder.accept(frame(Node(mcv2_reference.SOLID, record=bytes([11, 22, 33])), frame_id=1))
+        decoder.accept(frame(frame_id=2, reference_id=1))
+        decoded: numpy.ndarray = decoder.accept(frame(frame_id=3, reference_id=1))
+        numpy.testing.assert_array_equal(keyframe, decoded)
+
+        with self.assertRaisesRegex(ValueError, 'reference id'):
+            decoder.accept(frame(frame_id=4, reference_id=3))
+
 
 def frame(
     node: Node | None = None,

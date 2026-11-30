@@ -114,6 +114,16 @@ public final class Mcv2Trees {
   }
 
   public static byte[] twoPages() {
+    final Node[] roots = twoPagesRoots();
+    return keyframe(TWO_PAGES_SIZE, TWO_PAGES_SIZE, roots);
+  }
+
+  public static byte[] twoPagesPredicted() {
+    final Node[] roots = twoPagesRoots();
+    return predicted(TWO_PAGES_SIZE, TWO_PAGES_SIZE, roots);
+  }
+
+  private static Node[] twoPagesRoots() {
     final int recordLength = Mcv2Decoder.recordSize(Mcv2Decoder.MODE_PALETTE, Mcv2Decoder.ROOT_SIZE);
     final byte[] record = new byte[recordLength];
     new Random(TWO_PAGES_SEED).nextBytes(record);
@@ -121,7 +131,7 @@ public final class Mcv2Trees {
     final int rootsPerSide = TWO_PAGES_SIZE / Mcv2Decoder.ROOT_SIZE;
     final int rootCount = rootsPerSide * rootsPerSide;
     final Node root = Node.leaf(Mcv2Decoder.MODE_PALETTE, Mcv2Decoder.NO_QUANTIZER, record);
-    return keyframe(TWO_PAGES_SIZE, TWO_PAGES_SIZE, repeat(root, rootCount));
+    return repeat(root, rootCount);
   }
 
   private static long position(final int left, final int top, final int size) {

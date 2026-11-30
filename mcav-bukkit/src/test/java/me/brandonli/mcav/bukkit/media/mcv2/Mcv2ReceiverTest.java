@@ -22,11 +22,13 @@ import static me.brandonli.mcav.bukkit.media.mcv2.Mcv2Trees.solid;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ForkJoinPool;
 import org.junit.jupiter.api.Test;
 
 final class Mcv2ReceiverTest {
@@ -113,7 +115,7 @@ final class Mcv2ReceiverTest {
     final byte[] anotherOrphan = Mcv2Trees.write(4, 4, 3, 8, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
     assertThrows(Mcv2Exception.class, () -> receiver.accept(anotherOrphan));
 
-    final byte[] retry = Mcv2Trees.write(4, 4, 3, 2, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
+    final byte[] retry = Mcv2Trees.write(4, 4, 3, 1, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
     final byte[] retryPicture = assertDoesNotThrow(() -> receiver.accept(retry));
     assertArrayEquals(expected, retryPicture);
 
@@ -122,17 +124,54 @@ final class Mcv2ReceiverTest {
   }
 
   @Test
-  void shouldRefuseAFramePredictedFromAnOlderReceivedFrame() {
+  void shouldAcceptTheHeldKeyframeAndRefuseAnOlderKeyframeAsAReference() {
     final Mcv2Receiver receiver = new Mcv2Receiver();
     receiver.accept(this.keyframeWithId(1, 3));
     final byte[] next = Mcv2Trees.write(4, 4, 2, 1, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
     receiver.accept(next);
 
-    final byte[] stale = Mcv2Trees.write(4, 4, 3, 1, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
+    final byte[] fromHeldKeyframe = Mcv2Trees.write(4, 4, 3, 1, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
+    final byte[] picture = assertDoesNotThrow(() -> receiver.accept(fromHeldKeyframe));
+    final byte[] expected = new byte[4 * 4 * 3];
+    Arrays.fill(expected, (byte) 3);
+    assertArrayEquals(expected, picture);
+
+    final long frameIdAfterPrediction = receiver.getFrameId().orElseThrow();
+    assertEquals(3, frameIdAfterPrediction);
+
+    receiver.accept(this.keyframeWithId(4, 9));
+    final byte[] stale = Mcv2Trees.write(4, 4, 5, 1, Mcv2FrameKind.PREDICTED, List.of(motion(0, 0)));
     assertThrows(Mcv2Exception.class, () -> receiver.accept(stale));
 
     final long frameId = receiver.getFrameId().orElseThrow();
-    assertEquals(2, frameId);
+    assertEquals(4, frameId);
+  }
+
+  @Test
+  void shouldDecodeAPFrameAfterSkippedPFrames() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[4 * 4 * 3];
+      final byte[] keyframe = encoder.encode(source, 4, 4, 0);
+      Arrays.fill(source, (byte) 30);
+      encoder.encode(source, 4, 4, 1);
+      Arrays.fill(source, (byte) 60);
+      encoder.encode(source, 4, 4, 2);
+      Arrays.fill(source, (byte) 90);
+      final byte[] predicted = encoder.encode(source, 4, 4, 3);
+      final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(predicted);
+      final boolean keyframeKind = frame.isKeyframe();
+      assertFalse(keyframeKind);
+
+      final byte[] expected = encoder.getReference().orElseThrow();
+      final Mcv2Receiver receiver = new Mcv2Receiver();
+      receiver.accept(keyframe);
+      final byte[] picture = assertDoesNotThrow(() -> receiver.accept(predicted));
+      assertArrayEquals(expected, picture);
+
+      final long frameId = receiver.getFrameId().orElseThrow();
+      assertEquals(3, frameId);
+    }
   }
 
   @Test

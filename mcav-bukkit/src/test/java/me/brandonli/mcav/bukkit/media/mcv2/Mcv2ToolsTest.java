@@ -82,6 +82,7 @@ final class Mcv2ToolsTest {
 
   private static final String MCAV_POST_PREFIX = "mcav:post/";
   private static final String SCREEN_FOLDER = "s@S@/";
+  private static final String SCREEN_KEY_FOLDER = "s@S@/key/";
 
   private static final String BUILT_CHAIN_PATH = "assets/minecraft/post_effect/entity_outline.json";
   private static final String PASSES_KEY = "passes";
@@ -315,7 +316,8 @@ final class Mcv2ToolsTest {
     }
 
     final String path = name.substring(MCAV_POST_PREFIX.length());
-    final String file = path.replace(SCREEN_FOLDER, "");
+    final String screenPath = path.replace(SCREEN_KEY_FOLDER, "");
+    final String file = screenPath.replace(SCREEN_FOLDER, "");
     files.add("%s%s".formatted(file, extension));
   }
 

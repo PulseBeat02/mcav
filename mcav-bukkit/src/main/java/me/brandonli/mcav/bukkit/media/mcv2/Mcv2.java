@@ -78,6 +78,11 @@ import org.slf4j.LoggerFactory;
  * frames, call {@link #begin(byte[], int, int, long)}, then {@link #finish(Pending)} for each frame: one begin may
  * overlap the preceding finish, and at most two frames may be unfinished at a time.
  *
+ * <p>Every P frame predicts from the last keyframe reconstruction and names that keyframe as its reference.
+ * The latest frame still supplies motion-rate history, vector seeds and split history. A P frame over its byte
+ * limit becomes a keyframe without P-frame retries; keyframes retry at higher lambda and fall back to mean-color roots.
+ * For a screen without a P slot, {@link #setKeyframesOnly(boolean)} makes every frame a keyframe.
+ *
  * <p>Pictures have sides of 1 to {@link Mcv2Decoder#MAXIMUM_DIMENSION} pixels, and an encoded frame takes at most
  * {@link Mcv2Decoder#MAXIMUM_FRAME_BYTES} bytes. A frame that fails its verification stops the encoder for good:
  * later calls to begin, encode or finish throw an {@link IllegalStateException}.
@@ -165,6 +170,9 @@ public final class Mcv2 {
   private static final int SKIP_BYTES = 0;
   private static final int MOTION_BYTES = 2;
 
+  // a descriptor byte and a solid color record
+  private static final int TRIVIAL_ROOT_BYTES = Byte.BYTES + Mcv2Decoder.CHANNELS;
+
   private static final int NODES_PER_BYTE = 2;
   private static final int NODE_BITS = 4;
   private static final int NODE_MASK = 0xF;
@@ -241,10 +249,14 @@ public final class Mcv2 {
 
   private volatile Settings settings;
   private long frameBudget;
-  private int frameLimit;
+  private int keyframeLimit;
+  private int predictedFrameLimit;
+  private boolean keyframesOnly;
 
   private byte[] verificationPicture;
   private byte @Nullable [] reference;
+  private byte @Nullable [] keyframeReference;
+  private long keyframeId;
   private int width;
   private int height;
   private long lastFrameId;
@@ -277,6 +289,7 @@ public final class Mcv2 {
     this.keyframeRequested = new AtomicBoolean();
     this.verificationPicture = NO_BYTES;
     this.lastFrameId = NO_FRAME_ID;
+    this.keyframeId = NO_FRAME_ID;
     this.motion = new int[0];
     this.idleCoders = new ArrayDeque<>();
     this.busyCoders = new ArrayList<>();
@@ -342,7 +355,8 @@ public final class Mcv2 {
   }
 
   /**
-   * Searches and writes the next frame, assembling its prediction reference before returning.
+   * Searches and writes the next frame, assembling its reconstruction before returning.
+   * A P frame uses the held keyframe pixels and id, retained with the pending frame for verification.
    * Calls to begin are serial; finish of the preceding frame may overlap one begin.
    * At most two unfinished frames may exist and they must finish in order.
    *
@@ -372,24 +386,36 @@ public final class Mcv2 {
     Preconditions.checkArgument(this.lastFrameId < 0 || Mcv2Decoder.follows(frameId, this.lastFrameId), "Stale or ambiguous frame id!");
 
     final long started = System.nanoTime();
-    final byte @Nullable [] previous = this.reference;
+    final byte @Nullable [] keyframeReference = this.keyframeReference;
     final boolean requested = this.keyframeRequested.getAndSet(false);
-    final boolean predictable = this.isPredictable(requested, previous, width, height);
+    final boolean predictable = this.isPredictable(requested, keyframeReference, width, height);
     final Settings settings = this.settings;
-    final boolean fast = settings.isFast();
     final double base = settings.getLambda();
     final double lambda = Math.min(this.motionLambda.lambda(base), Double.MAX_VALUE);
-    final boolean keyframe = !predictable;
-    final Mcv2FrameKind kind = keyframe ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
-    final byte[] predictFrom = keyframe ? NO_BYTES : requireNonNull(previous);
-    final long predictsId = keyframe ? frameId : this.lastFrameId;
+    final Mcv2FrameKind kind = predictable ? Mcv2FrameKind.PREDICTED : Mcv2FrameKind.KEYFRAME;
+    final FrameRequest request = new FrameRequest(sourcePixels, width, height, frameId, started, settings, lambda);
+    return this.beginFrame(request, kind);
+  }
+
+  private Pending beginFrame(final FrameRequest request, final Mcv2FrameKind kind) {
+    final byte[] sourcePixels = request.sourcePixels();
+    final int width = request.width();
+    final int height = request.height();
+    final long frameId = request.frameId();
+    final long started = request.started();
+    final Settings settings = request.settings();
+    final double lambda = request.lambda();
+    final boolean fast = settings.isFast();
+    final boolean keyframe = kind == Mcv2FrameKind.KEYFRAME;
+    final byte @Nullable [] keyframeReference = this.keyframeReference;
+    final byte[] predictFrom = keyframe ? NO_BYTES : requireNonNull(keyframeReference);
+    final long predictsId = keyframe ? frameId : this.keyframeId;
     final Buffers buffers = this.findBuffers(width, height);
     this.preparePyramid(predictFrom, width, height, keyframe, fast, buffers);
 
     final @Nullable Pending verifying = this.newer;
     final byte[] verifyingPicture = verifying == null ? NO_BYTES : verifying.picture;
-    final byte[] verifyingReference = verifying == null ? NO_BYTES : verifying.predictFrom;
-    final byte[] picture = buffers.spare(predictFrom, verifyingPicture, verifyingReference);
+    final byte[] picture = buffers.spare(keyframeReference, verifyingPicture);
     final boolean[] before = keyframe ? NO_SPLITS : requireNonNull(this.splitBefore);
     final FrameState frame = new FrameState(
       sourcePixels,
@@ -403,7 +429,11 @@ public final class Mcv2 {
       buffers,
       picture
     );
-    final LimitedSearch limited = this.searchWithinLimit(frame, before, started, kind, frameId, predictsId);
+    final @Nullable LimitedSearch limited = this.searchWithinLimit(frame, before, started, kind, frameId, predictsId);
+    if (limited == null) {
+      return this.beginFrame(request, Mcv2FrameKind.KEYFRAME);
+    }
+
     final SearchResult searched = limited.searched();
     final byte[] data = limited.data();
     final double searchedLambda = limited.lambda();
@@ -424,8 +454,15 @@ public final class Mcv2 {
     return pending;
   }
 
-  private boolean isPredictable(final boolean requested, final byte @Nullable [] previous, final int width, final int height) {
-    return !requested && previous != null && width == this.width && height == this.height && this.framesSinceKeyframe < KEYFRAME_INTERVAL;
+  private boolean isPredictable(final boolean requested, final byte @Nullable [] keyframeReference, final int width, final int height) {
+    return (
+      !this.keyframesOnly &&
+      !requested &&
+      keyframeReference != null &&
+      width == this.width &&
+      height == this.height &&
+      this.framesSinceKeyframe < KEYFRAME_INTERVAL
+    );
   }
 
   private Buffers findBuffers(final int width, final int height) {
@@ -459,7 +496,7 @@ public final class Mcv2 {
     }
   }
 
-  private LimitedSearch searchWithinLimit(
+  private @Nullable LimitedSearch searchWithinLimit(
     final FrameState frame,
     final boolean[] before,
     final long started,
@@ -470,7 +507,16 @@ public final class Mcv2 {
     double lambda = frame.lambda;
     SearchResult searched = this.search(frame, before, started, SearchEffort.BUDGETED);
     byte[] data = write(frame.width, frame.height, kind, searched.roots, frameId, referenceId);
-    final int limit = this.frameLimit == 0 ? Mcv2Decoder.MAXIMUM_FRAME_BYTES : Math.min(this.frameLimit, Mcv2Decoder.MAXIMUM_FRAME_BYTES);
+    final int configuredLimit = kind == Mcv2FrameKind.KEYFRAME ? this.keyframeLimit : this.predictedFrameLimit;
+    final int limit = configuredLimit == 0 ? Mcv2Decoder.MAXIMUM_FRAME_BYTES : Math.min(configuredLimit, Mcv2Decoder.MAXIMUM_FRAME_BYTES);
+    if (kind == Mcv2FrameKind.PREDICTED) {
+      if (this.isOverLimit(data, limit)) {
+        return null;
+      }
+
+      return new LimitedSearch(searched, requireNonNull(data), lambda);
+    }
+
     for (int retry = 0; this.isOverLimit(data, limit) && lambda > 0 && retry < LIMIT_RETRIES; retry++) {
       lambda = Math.min(lambda * LAMBDA_GROWTH, Double.MAX_VALUE);
       frame.lambda = lambda;
@@ -494,6 +540,11 @@ public final class Mcv2 {
   private void recordFrame(final FrameState frame, final SearchResult searched, final long frameId, final Pending pending) {
     this.motionLambda.observe(frame.source, frame.width, frame.height, this.workers);
     this.reference = frame.picture;
+    if (frame.keyframe) {
+      this.keyframeReference = frame.picture;
+      this.keyframeId = frameId;
+    }
+
     this.motion = searched.motion;
     this.splitBefore = searched.splits;
     this.width = frame.width;
@@ -938,6 +989,15 @@ public final class Mcv2 {
     return data;
   }
 
+  static int trivialKeyframeBound(final int width, final int height) {
+    final int roots = Math.ceilDiv(width, Mcv2Decoder.ROOT_SIZE) * Math.ceilDiv(height, Mcv2Decoder.ROOT_SIZE);
+    final int groups = Math.ceilDiv(roots, Mcv2Decoder.GROUP_ROOTS);
+    final int checkpoints = Math.ceilDiv(groups, Mcv2Decoder.CHECKPOINT_GROUPS);
+    final int walks = Math.ceilDiv(roots, Mcv2Decoder.WALK_SPAN);
+    final int words = groups + checkpoints + Mcv2Decoder.BLOCK_SIZES + walks;
+    return Mcv2Decoder.HEADER_BYTES + words * Integer.BYTES + roots * TRIVIAL_ROOT_BYTES;
+  }
+
   private static void validateRoots(final int width, final int height, final Mcv2FrameKind kind, final List<TreeNode> roots) {
     Preconditions.checkNotNull(roots, "Roots must not be null!");
     Preconditions.checkArgument(
@@ -1235,18 +1295,48 @@ public final class Mcv2 {
   }
 
   /**
-   * Sets the desired byte limit used for lambda retries and trivial-frame fallback.
-   * The trivial keyframe may exceed a limit smaller than its required mean-color roots;
-   * every result remains within the format's 131,071-byte bound.
+   * Sets the desired byte limit for both keyframes and P frames.
+   * Oversized P frames become keyframes without P-frame retries. Keyframes retry at higher lambda and then use
+   * mean-color roots, which may exceed a smaller limit; every result remains within {@link Mcv2Decoder#MAXIMUM_FRAME_BYTES} bytes.
    *
    * @param bytes nonnegative desired limit, or zero for the format maximum
    * @throws IllegalArgumentException if {@code bytes} is negative
    * @since 1.0.0
    */
   public void setFrameLimit(final int bytes) {
-    Preconditions.checkArgument(bytes >= 0, "The frame limit must not be negative!");
+    this.setFrameLimit(bytes, bytes);
+  }
 
-    this.frameLimit = bytes;
+  /**
+   * Sets the desired byte limits of keyframes and of P frames, for a screen whose keyframes and P frames have page
+   * slots of their own. Oversized P frames become keyframes without P-frame retries. Keyframes retry at higher lambda
+   * and then use mean-color roots, which may exceed a smaller limit; every result remains within
+   * {@link Mcv2Decoder#MAXIMUM_FRAME_BYTES} bytes.
+   *
+   * @param keyframeBytes       nonnegative desired keyframe limit, or zero for the format maximum
+   * @param predictedFrameBytes nonnegative desired P frame limit, or zero for the format maximum
+   * @throws IllegalArgumentException if a limit is negative
+   * @since 1.0.0
+   */
+  public void setFrameLimit(final int keyframeBytes, final int predictedFrameBytes) {
+    Preconditions.checkArgument(keyframeBytes >= 0, "The keyframe limit must not be negative!");
+    Preconditions.checkArgument(predictedFrameBytes >= 0, "The P frame limit must not be negative!");
+
+    this.keyframeLimit = keyframeBytes;
+    this.predictedFrameLimit = predictedFrameBytes;
+  }
+
+  /**
+   * Sets whether every frame is encoded as a keyframe.
+   *
+   * <p>A screen without a P slot has no page slot that a P frame could go to, so its encoder sends only keyframes.
+   * While this is unset, as it is by default, P frames follow each keyframe.
+   *
+   * @param keyframesOnly whether every frame is a keyframe
+   * @since 1.0.0
+   */
+  public void setKeyframesOnly(final boolean keyframesOnly) {
+    this.keyframesOnly = keyframesOnly;
   }
 
   /**
@@ -1662,7 +1752,8 @@ public final class Mcv2 {
   }
 
   /**
-   * A searched frame awaiting ordered verification by its owning encoder.
+   * A searched frame awaiting ordered verification by its owning encoder, retaining its matching keyframe pixels
+   * and reference id when predicted.
    *
    * <p>Instances may be handed to another thread, which finishes each one exactly once.
    *
@@ -1893,10 +1984,10 @@ public final class Mcv2 {
     }
 
     @SuppressWarnings("ReferenceEquality") // pictures are pooled buffers told apart by identity, not content
-    private byte[] spare(final byte[] reference, final byte[] verifying, final byte[] verifyingReference) {
+    private byte[] spare(final byte @Nullable [] reference, final byte[] verifying) {
       for (int index = 0; index < this.pictures.length - 1; index++) {
         final byte[] picture = this.pictures[index];
-        if (picture != reference && picture != verifying && picture != verifyingReference) {
+        if (picture != reference && picture != verifying) {
           return picture;
         }
       }
@@ -1965,6 +2056,9 @@ public final class Mcv2 {
       this.splits = splits;
     }
   }
+
+  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  private record FrameRequest(byte[] sourcePixels, int width, int height, long frameId, long started, Settings settings, double lambda) {}
 
   @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
   private record LimitedSearch(SearchResult searched, byte[] data, double lambda) {}

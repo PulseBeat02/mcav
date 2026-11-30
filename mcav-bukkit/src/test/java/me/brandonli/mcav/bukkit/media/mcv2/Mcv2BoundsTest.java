@@ -72,13 +72,21 @@ final class Mcv2BoundsTest {
 
     final byte[] next = encoder.encode(picture, width, height, 1);
     final int nextLength = next.length;
-    assertEquals(2336, nextLength);
+    assertEquals(76064, nextLength);
 
     final long referenceId = Mcv2Decoder.parse(next).getReferenceId();
-    assertEquals(0, referenceId);
+    assertEquals(1, referenceId);
 
     final byte[] nextReference = encoder.getReference().orElseThrow();
     assertArrayEquals(picture, nextReference);
+
+    encoder.setFrameLimit(2336);
+    final byte[] predicted = encoder.encode(picture, width, height, 2);
+    final int predictedLength = predicted.length;
+    assertEquals(2336, predictedLength);
+
+    final long predictedReferenceId = Mcv2Decoder.parse(predicted).getReferenceId();
+    assertEquals(1, predictedReferenceId);
   }
 
   @Test
@@ -163,5 +171,49 @@ final class Mcv2BoundsTest {
       0L
     );
     assertNull(written);
+  }
+
+  @Test
+  void shouldComputeTheTrivialKeyframeBound() {
+    final int largestBound = Mcv2.trivialKeyframeBound(LARGEST_SIDE, LARGEST_SIDE);
+    assertEquals(76064, largestBound);
+
+    final int smallestBound = Mcv2.trivialKeyframeBound(1, 1);
+    assertEquals(48, smallestBound);
+
+    final int fourPageBound = Mcv2.trivialKeyframeBound(2912, 3712);
+    assertEquals(49024, fourPageBound);
+
+    final int fivePageBound = Mcv2.trivialKeyframeBound(2944, 3712);
+    assertEquals(49560, fivePageBound);
+  }
+
+  @Test
+  void shouldBoundTheTrivialKeyframe() {
+    final int width = 1;
+    final int height = 1;
+    final int length = this.trivialKeyframeLength(width, height);
+    final boolean withinBound = length <= Mcv2.trivialKeyframeBound(width, height);
+    assertTrue(withinBound);
+
+    final int oddWidth = 33;
+    final int oddHeight = 33;
+    final int oddLength = this.trivialKeyframeLength(oddWidth, oddHeight);
+    final boolean oddWithinBound = oddLength <= Mcv2.trivialKeyframeBound(oddWidth, oddHeight);
+    assertTrue(oddWithinBound);
+
+    final int rectangularWidth = 1000;
+    final int rectangularHeight = 999;
+    final int rectangularLength = this.trivialKeyframeLength(rectangularWidth, rectangularHeight);
+    final boolean rectangularWithinBound = rectangularLength <= Mcv2.trivialKeyframeBound(rectangularWidth, rectangularHeight);
+    assertTrue(rectangularWithinBound);
+  }
+
+  private int trivialKeyframeLength(final int width, final int height) {
+    final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT, ForkJoinPool.commonPool(), THREADS, Mcv2.Verification.VERIFIED);
+    encoder.setFrameBudget(1);
+    encoder.setFrameLimit(1);
+    final byte[] data = encoder.encode(new byte[width * height * 3], width, height, 0);
+    return data.length;
   }
 }

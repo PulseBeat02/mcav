@@ -130,6 +130,7 @@ final class Mcv2FileEncoderTest {
 
     final Mcv2 alone = new Mcv2(Settings.DEFAULT, ForkJoinPool.commonPool(), 1, Mcv2.Verification.UNVERIFIED);
     alone.setFrameLimit(TransportPages.capacity());
+    alone.setKeyframesOnly(true);
     try (final Mcv2FileEncoder.FrameReader reader = Mcv2FileEncoder.ffmpeg(video, WIDTH, HEIGHT)) {
       final byte[] rgb = new byte[WIDTH * HEIGHT * 3];
       for (int frameNumber = 0; frameNumber < count; frameNumber++) {
@@ -178,6 +179,23 @@ final class Mcv2FileEncoderTest {
   }
 
   @Test
+  void shouldLimitKeyframesAndPFramesToTheirBanksOfTheDefaultPageSlotsOfItsWall() {
+    final int capacity = TransportPages.capacity();
+    final Mcv2 encoder = mock(Mcv2.class);
+    final Pool budget = mock(Pool.class);
+    when(budget.encoder(Settings.DEFAULT, Mcv2.Verification.UNVERIFIED)).thenReturn(encoder);
+    final Mcv2FileEncoder.FrameReader none = mock(Mcv2FileEncoder.FrameReader.class);
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    Mcv2FileEncoder.encode(none, 8 * MapLayout.MAP_SIZE, 4 * MapLayout.MAP_SIZE, Settings.DEFAULT, budget, output, _ -> {});
+
+    verify(encoder).setFrameLimit(4 * capacity, 4 * capacity);
+
+    Mcv2FileEncoder.encode(none, 4096, 4096, Settings.DEFAULT, budget, output, _ -> {});
+
+    verify(encoder).setFrameLimit(7 * capacity, capacity);
+  }
+
+  @Test
   void shouldReadThePicturesOfAVideo() throws Exception {
     final byte[] rgb = new byte[WIDTH * HEIGHT * Mcv2Decoder.CHANNELS];
     try (final Mcv2FileEncoder.FrameReader reader = Mcv2FileEncoder.ffmpeg(TestMedia.video(), WIDTH, HEIGHT)) {
@@ -207,13 +225,14 @@ final class Mcv2FileEncoderTest {
 
   @Test
   void shouldCountTheKeyframesOfTheStreamItWrites() throws Exception {
+    final int width = 2 * MapLayout.MAP_SIZE;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     final Mcv2FileEncoder.Result result;
     try (final Pool budget = new Pool(1)) {
       result = Mcv2FileEncoder.encode(
-        this.repeating(this.checkerboard(WIDTH, HEIGHT), 3),
-        WIDTH,
-        HEIGHT,
+        this.repeating(this.checkerboard(width, MapLayout.MAP_SIZE), 3),
+        width,
+        MapLayout.MAP_SIZE,
         Settings.DEFAULT,
         budget,
         output,
@@ -222,9 +241,12 @@ final class Mcv2FileEncoderTest {
     }
 
     long keyframes = 0;
+    long predictedFrames = 0;
     for (final byte[] frame : frames(output.toByteArray())) {
       if (Mcv2Decoder.parse(frame).isKeyframe()) {
         keyframes++;
+      } else {
+        predictedFrames++;
       }
     }
 
@@ -233,6 +255,43 @@ final class Mcv2FileEncoderTest {
 
     final long countedKeyframes = result.getKeyframes();
     assertEquals(keyframes, countedKeyframes, "the keyframes in the stream of three frames");
+    assertTrue(keyframes > 0, "the stream holds at least one keyframe");
+    assertTrue(predictedFrames > 0, "the stream holds at least one P frame");
+  }
+
+  @Test
+  void shouldStoreOnlyKeyframesForAWallWithoutPSlots() throws Exception {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final Mcv2FileEncoder.Result result;
+    try (final Pool budget = new Pool(1)) {
+      result = Mcv2FileEncoder.encode(
+        this.repeating(this.checkerboard(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE), 3),
+        MapLayout.MAP_SIZE,
+        MapLayout.MAP_SIZE,
+        Settings.DEFAULT,
+        budget,
+        output,
+        _ -> {}
+      );
+    }
+
+    final List<Boolean> keyframes = frames(output.toByteArray())
+      .stream()
+      .map(Mcv2Decoder::parse)
+      .map(Mcv2Decoder.Frame::isKeyframe)
+      .toList();
+    assertEquals(List.of(true, true, true), keyframes);
+
+    final long countedKeyframes = result.getKeyframes();
+    assertEquals(3, countedKeyframes);
+
+    final Mcv2 encoder = mock(Mcv2.class);
+    final Pool predictingBudget = mock(Pool.class);
+    when(predictingBudget.encoder(Settings.DEFAULT, Mcv2.Verification.UNVERIFIED)).thenReturn(encoder);
+    final Mcv2FileEncoder.FrameReader none = mock(Mcv2FileEncoder.FrameReader.class);
+    final ByteArrayOutputStream predictingOutput = new ByteArrayOutputStream();
+    Mcv2FileEncoder.encode(none, 4096, 4096, Settings.DEFAULT, predictingBudget, predictingOutput, _ -> {});
+    verify(encoder).setKeyframesOnly(false);
   }
 
   @Test
@@ -257,29 +316,24 @@ final class Mcv2FileEncoderTest {
   }
 
   @Test
-  void shouldLimitFramesToTheDefaultPageSlotsOfAWallOfTheVideosNativeSize() {
-    final int capacity = TransportPages.capacity();
-    final int onePixelLimit = Mcv2FileEncoder.screenFrameLimit(1, 1);
-    assertEquals(capacity, onePixelLimit);
+  void shouldTakeTheDefaultPageSlotsOfAWallOfTheVideosNativeSize() {
+    final int onePixelSlots = Mcv2FileEncoder.screenPageSlots(1, 1);
+    assertEquals(1, onePixelSlots);
 
-    final int oneMapLimit = Mcv2FileEncoder.screenFrameLimit(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE);
-    assertEquals(capacity, oneMapLimit);
+    final int oneMapSlots = Mcv2FileEncoder.screenPageSlots(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE);
+    assertEquals(1, oneMapSlots);
 
-    final int expectedTwoMapLimit = 2 * capacity;
-    final int widerThanOneMapLimit = Mcv2FileEncoder.screenFrameLimit(MapLayout.MAP_SIZE + 1, MapLayout.MAP_SIZE);
-    assertEquals(expectedTwoMapLimit, widerThanOneMapLimit);
+    final int widerThanOneMapSlots = Mcv2FileEncoder.screenPageSlots(MapLayout.MAP_SIZE + 1, MapLayout.MAP_SIZE);
+    assertEquals(2, widerThanOneMapSlots);
 
-    final int expectedTwoMapLimitForHeight = 2 * capacity;
-    final int tallerThanOneMapLimit = Mcv2FileEncoder.screenFrameLimit(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE + 1);
-    assertEquals(expectedTwoMapLimitForHeight, tallerThanOneMapLimit);
+    final int tallerThanOneMapSlots = Mcv2FileEncoder.screenPageSlots(MapLayout.MAP_SIZE, MapLayout.MAP_SIZE + 1);
+    assertEquals(2, tallerThanOneMapSlots);
 
-    final int expectedSevenMapLimit = 7 * capacity;
-    final int sevenMapLimit = Mcv2FileEncoder.screenFrameLimit(7 * MapLayout.MAP_SIZE, MapLayout.MAP_SIZE);
-    assertEquals(expectedSevenMapLimit, sevenMapLimit);
+    final int sevenMapSlots = Mcv2FileEncoder.screenPageSlots(7 * MapLayout.MAP_SIZE, MapLayout.MAP_SIZE);
+    assertEquals(7, sevenMapSlots);
 
-    final int expectedFullHdLimit = Mcv2Configuration.MAXIMUM_PAGE_SLOTS * capacity;
-    final int fullHdLimit = Mcv2FileEncoder.screenFrameLimit(1920, 1080);
-    assertEquals(expectedFullHdLimit, fullHdLimit);
+    final int fullHdSlots = Mcv2FileEncoder.screenPageSlots(1920, 1080);
+    assertEquals(Mcv2Configuration.MAXIMUM_PAGE_SLOTS, fullHdSlots);
   }
 
   private byte[] checkerboard(final int width, final int height) {

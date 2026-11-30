@@ -317,7 +317,7 @@ vanilla client. Nothing but map packets and one resource pack reaches the client
 Here is the whole trip of one frame, in five steps. The rest of the page goes through each one in detail.
 
 1. Encode. The encoder decides whether the frame is a keyframe or a P frame, and then, for every 32x32 square of the
-   picture, finds the cheapest way to describe it: skip it (it's the same as last frame), move it, paint it with one
+   picture, finds the cheapest way to describe it: skip it (it's the same as the keyframe), move it, paint it with one
    color, two colors or a pattern, or correct a prediction with a small residual. It can cut a square into four 16x16
    squares, and those into 8x8 ones, wherever smaller pieces pay for themselves.
 2. Write. The choices are written into the frame's bytes: a 20-byte header, an index that lets every pixel find its own
@@ -326,8 +326,8 @@ Here is the whole trip of one frame, in five steps. The rest of the page goes th
    becomes one 128x128 map, six bits per map pixel. The pages of a frame go out together as map packets, and Minecraft's
    zlib compresses them on the way.
 4. Decode. On the client, the pack's text shaders move the page maps into a strip at the top of the screen, and a post
-   effect reads them back into bytes, checks every page, finds every pixel's data, rebuilds the picture, and keeps it
-   for the next frame to predict from.
+   effect reads them back into bytes, checks every page, finds every pixel's data, rebuilds the picture, and keeps each
+   keyframe for the P frames after it to predict from.
 5. Show. The same post effect draws the picture over the wall of maps, behind anything that stands in front of it.
 
 ## Part 6: The MCV2 format, piece by piece
@@ -367,7 +367,7 @@ The frame id goes up by one every frame. It is a 32-bit number, so after 4,294,9
 treats a frame as newer than the last one when the difference, counted the same wrap-around way, is between 1 and
 2,147,483,647. A P frame names the frame it predicts from in its reference id, and a decoder that doesn't have that
 frame's picture simply doesn't decode it and keeps showing what it has. Every P frame MCAV writes predicts from the
-frame right before it.
+last keyframe and names that keyframe's id.
 
 ### Superblocks and the block tree
 
@@ -387,7 +387,7 @@ leaf covers 1,024 pixels; around a busy edge, the encoder splits down to 8x8 lea
 A piece of two frames of the gameplay clip as MCV2 coded them. Top: the decoded picture with every leaf outlined;
 bottom: every leaf colored by its mode. In the keyframe (left), the sky and the dark mass of leaves are mostly SOLID
 leaves, big ones in the sky, and where the trees meet the sky the squares are split smaller and many become palettes.
-Twelve frames later (right), the camera has turned: most squares are unchanged (SKIP), moved copies of the last picture
+Twelve frames later (right), the camera has turned: most squares are unchanged (SKIP), moved copies of the reference
 (MOTION) or corrected ones (COMPACT), and only the detail coming into view gets palettes and patterns. The whole
 keyframe is 61,275 bytes in 6,471 leaves; the P frame 27,501 bytes in 3,345.
 
@@ -433,7 +433,7 @@ colors and 1,024 bits, one per pixel: 134 bytes. Bottom: a 16x16 PATTERN leaf at
 has a single color. Its record is the two colors, the orientation byte and 16 bits, one per column: 9 bytes for 256
 pixels.
 
-COMPACT is a correction on top of a moved copy of the reference: "take this block from the last frame, moved by (dx,
+COMPACT is a correction on top of a moved copy of the reference: "take this block from the keyframe, moved by (dx,
 dy), and make it a little brighter at the top left". It's how MCV2 handles things that move and change a bit at the same
 time. Its record is always 10 bytes: dx and dy as two signed bytes, like MOTION's, and then 16 brightness changes on a
 4x4 grid, s4 values, two to a byte. The grid is spread smoothly over the whole leaf, whatever its size (the next section
@@ -635,15 +635,18 @@ shades of the base colors 1 to 16, whose 64 RGB colors are all different, so the
 exactly. The 244 opaque map colors could carry almost 8 bits per pixel, but a symbol has to be read back from the color
 the client draws, so it uses 64 exactly distinguishable ones: 6 bits.
 
-Packets. The server writes page `n` of a frame into the top rows of the map numbered `pageMap + n` (a shorter last page
-fills only whole rows of 128), one map packet per page, and sends all of a frame's pages in one bundle so they arrive
-together. The bundle goes straight to each viewer's connection, not through the server's tick: Paper holds the map
-packets a plugin sends from another thread until the server's next tick, 20 times a second, and at 30 frames a second
-two frames would often reach a client together. The client draws only the second, can't decode it without the first, and
-keeps its picture until the next keyframe. For the same reason the screen searches a frame only once the frame before it
-is verified, and sends every encoded frame in order, at least one period of `maximumFrameRate` apart, so a client
-drawing at that rate takes in each before the next. Minecraft's zlib then compresses each packet, and because a map byte
-carrying six bits uses only 64 of its 256 values, zlib takes back a good part of the six-bit cost.
+Packets. A screen's page slots form two banks, so that a P frame never overwrites the keyframe it predicts from: the key
+bank, its first `keySlots` slots, carries keyframes, and the P bank, the slots after it, carries P frames (Part 9 tells
+how big each is). The server writes page `n` of a keyframe into the top rows of the map numbered `pageMap + n`, and page
+`n` of a P frame into those of the map numbered `pageMap + keySlots + n` (a shorter last page fills only whole rows of
+128), one map packet per page, and sends all of a frame's pages in one bundle so they arrive together. The bundle goes
+straight to each viewer's connection, not through the server's tick: Paper holds the map packets a plugin sends from
+another thread until the server's next tick, 20 times a second, and at 30 frames a second two frames would often reach a
+client together. The client draws only the second, decodes it against the keyframe it holds, and never shows the first.
+For the same reason the screen searches a frame only once the frame before it is verified, and sends every encoded frame
+in order, at least one period of `maximumFrameRate` apart, so a client drawing at that rate takes in each before the
+next. Minecraft's zlib then compresses each packet, and because a map byte carrying six bits uses only 64 of its 256
+values, zlib takes back a good part of the six-bit cost.
 
 Reassembly. Pages can arrive in any order. A client keeps at most four unfinished frames; a page of a fifth evicts the
 oldest. A page must agree with the pages it already has for its frame (count, reference id, length and type), and a
@@ -654,50 +657,56 @@ One stream, many viewers. Your screen is encoded once, and each viewer gets a li
 until the viewer's resource pack has loaded, they track every valid item frame of your screen, page and wall frames
 alike, and the delays below have passed. Opening sends that viewer the anchors and requests one keyframe; if they stop
 tracking a frame, the link closes and later opens again the same way. An open link sends a frame only when that viewer
-can decode it (a keyframe, or a P frame whose reference that viewer was sent) and only while their connection isn't
+can decode it (a keyframe, or a P frame naming the last keyframe that link sent) and only while their connection isn't
 already holding too much unsent video (128 KiB, twice that for a keyframe, by default). A viewer whose connection falls
 behind skips to the next frame they can decode, and the others aren't held back.
 
-A screen has at most 8 page slots, so a frame can be at most 8 × 12,256 = 98,048 bytes on a wall. The encoder knows that
-and keeps every frame inside it (Part 9).
+A screen has at most 8 page slots, so a frame can be at most 8 × 12,256 = 98,048 bytes on a wall. The slots split into a
+key bank for keyframes and a P bank for P frames: 49,024 bytes each at eight slots for pictures up to 3264x3264, and
+85,792 and 12,256 bytes at 4096x4096. The encoder knows that and keeps every frame inside its bank (Part 9).
 
 ## Part 8: Decoding in the shader
 
 ![What the resource pack's post chain does on every rendered frame](images/mcv2/decode.png)
 
-The post chain runs on every rendered frame while a page frame is in view. A frame that is incomplete, damaged or
-missing its reference is never decoded: the client keeps showing the last picture.
+The post chain runs on every rendered frame while a page frame is in view. A frame that is incomplete or damaged, or a P
+frame whose reference isn't the held keyframe, is never decoded: the client keeps the shown picture.
 
 The hook. Minecraft runs the post effect `post_effect/entity_outline.json` after drawing the world whenever a glowing
 entity is in view, and a post effect can declare render targets `"persistent": true`, which survive from one frame to
 the next. That's the whole foundation: the first gives the decoder somewhere to run every frame, the second somewhere to
-keep the previous picture. So every MCV2 screen hides page frames two blocks behind its wall: invisible item frames
-holding the page maps, glowing on a team of their own, shown only to players who loaded the pack. The last pass removes
-their outline color, so nobody ever sees the glow.
+keep the held keyframe and the shown picture. So every MCV2 screen hides page frames two blocks behind its wall:
+invisible item frames holding the page maps, glowing on a team of their own, shown only to players who loaded the pack.
+The last pass removes their outline color, so nobody ever sees the glow.
 
 The strip. The pack's `core/text.vsh` sees every map the client draws. A page map, recognized by the `MCP1` at its
-start, has its square moved to its own slot in a strip of rows at the top of the screen, and `core/text.fsh` writes its
-symbols there unchanged, four six-bit symbols into the three bytes of one screen pixel. A symbol is its color's place
-among the 64 map colors, and both shaders find it with one read of a 256-entry table that the server writes into the
-pack: the entry is chosen by the color times a multiplier the server picks so that no two map colors share an entry.
-Every other map, sign and piece of text is drawn exactly as vanilla draws it.
+start, has its square moved to its own slot in a strip of rows at the top of the screen (page `n` of a keyframe to slot
+`n` of its screen's key bank, page `n` of a P frame to slot `n` of its P bank), and `core/text.fsh` writes its symbols
+there unchanged, four six-bit symbols into the three bytes of one screen pixel. A symbol is its color's place among the
+64 map colors, and both shaders find it with one read of a 256-entry table that the server writes into the pack: the
+entry is chosen by the color times a multiplier the server picks so that no two map colors share an entry. Every other
+map, sign and piece of text is drawn exactly as vanilla draws it.
 
 The anchors. The screen's own maps carry small anchor patches in their top rows: a signature, their column and row in
 the wall, the wall's size and facing, and a checksum. The vertex shader of any visible anchor writes the wall's corner,
 its directions and the camera's projection into a row of the strip. That's how the post chain learns where the wall is.
 
-The passes. Each pass of the post chain is a fragment shader run over a small target:
+The passes. Each pass of the post chain is a fragment shader run over a small target. For every screen, passes 1 to 7
+run twice, first over the key bank and then over the P bank:
 
 1. `bytes`: reads the strip back into the frame's bytes;
 2. `crc`: recomputes every page's CRC32, in chunks of 192 bytes, one fragment per chunk;
 3. `pages`: checks every page's header and checksum;
-4. `status`: decides whether this rendered frame brings a complete, undamaged, new frame the client can decode: a
-   keyframe with a new frame id, or a newer P frame whose reference is the picture it holds;
+4. `status`: decides whether this rendered frame brings a complete, undamaged, new frame the client can decode: in the
+   key bank a keyframe other than the held one, in the P bank a P frame newer than the shown picture whose reference is
+   the held keyframe;
 5. `resolve`: one fragment per 8x8 cell of the picture finds the cell's leaf with the index (leaves are at least 8x8 and
    line up with the cells, so all 64 pixels of a cell share the answer);
-6. `decode`: one fragment per pixel draws the pixel from its leaf: SKIP and MOTION go straight to the held picture,
-   every other leaf reads only its own record;
-7. `copy` and `state`: keep the new picture and its frame id in persistent targets, for the next frame to predict from;
+6. `decode`: one fragment per pixel draws the pixel from its leaf: SKIP and MOTION go straight to the held keyframe,
+   every other leaf reads only its own record; when no P frame decodes, the P bank's run shows the keyframe the key
+   bank's run just decoded, if any, and otherwise keeps the shown picture;
+7. `copy` and `state`: keep the pictures and their frame ids in persistent targets: the key bank's run keeps the held
+   keyframe, for the P frames after it to predict from, and the P bank's run keeps the shown picture;
 8. `view` and `screen`: work out where the wall is on the screen, and draw the picture over it, pixel by pixel, behind
    anything that stands in front of the wall;
 9. `outline`: remove the page frames' glow.
@@ -728,8 +737,9 @@ once, each in a slot of its own video size, so screens of sizes the pack already
 reloading. It is optional: offered with `required: false`, and a player who declines keeps seeing the dithered maps of
 the same wall. Minecraft 26.3 compiles every shader through SPIR-V and back into GLSL 330, and the pack is written for
 that path; it replaces vanilla's `core/text.vsh`, `core/text.fsh` and `post_effect/entity_outline.json` with copies that
-are vanilla's plus the decoder. A viewer's link opens only after their pack loads and they track every valid page and
-wall frame. MCAV resolves wall frames when it builds your screen; a rebuilt wall needs a rebuilt screen.
+are vanilla's plus the decoder, and its `core/text.vsh` routes a keyframe's pages to the key bank and a P frame's pages
+to the P bank. A viewer's link opens only after their pack loads and they track every valid page and wall frame. MCAV
+resolves wall frames when it builds your screen; a rebuilt wall needs a rebuilt screen.
 
 A new viewer's first picture comes at most one tick and one keyframe after the later of two moments: 120 ticks
 (6 seconds) after their pack loads, and 11 ticks after they begin tracking the last of your screen's frames. The
@@ -738,18 +748,19 @@ initial map snapshot precedes the anchors. If your world sets that interval abov
 overwrite the anchors. The pack delay gives the viewer's client time to draw after loading; the server receives no
 acknowledgment that it draws or decodes a frame.
 
-One held picture. The pack keeps exactly one picture per screen: the last frame it decoded. A client that misses a frame
-(it draws fewer frames a second than the video has, takes in two frames' maps before it draws one, looks away, or
-reloads its resources) can't decode the P frames after it, and keeps the last picture until it draws a frame while a
-keyframe is the newest frame of the screen. A client that draws at least as many frames a second as the video has gets
-the next keyframe at most four seconds and one frame later, at any frame rate: the screen asks for a keyframe once its
-last keyframe is four seconds old. A slower client gets only the keyframes that one of its frames happens to fall on:
-at 30 frames a second each keyframe is the newest frame for a thirtieth of a second, so a client drawing a frame every
-two seconds keeps one picture for minutes on average. A still image from `/mcav image` is sent twice a second, every
-eighth time as a keyframe, so a client that missed one, for example while it compiled the pack's shaders as it first
-drew the screen, gets the next within four seconds. A screen whose frames stop, such as a paused video or a page that
-does not change, sends its last picture once more as a keyframe after about three seconds without a frame, and again
-whenever a viewer's link opens, so the newest frame stays one every client can decode.
+Two held pictures. The pack keeps two pictures per screen: the shown picture is the last frame it decoded, and the held
+keyframe is the last keyframe it decoded, the one the P frames after it predict from. A client that misses a frame (it
+draws fewer frames a second than the video has, takes in two frames' maps before it draws one, looks away, or reloads
+its resources) still decodes the P frames after it, because each of them predicts from the held keyframe, not from the
+frame before it. A keyframe's pages stay in the key bank until the next keyframe replaces them, so a client that holds
+no keyframe or an older one decodes that keyframe first and then the newest P frame, in the same rendered frame. A
+rendered frame that brings no new frame decodes nothing: it keeps the shown picture and never falls back to the held
+keyframe. So whenever a client draws, it shows the newest frame it has taken in, however few frames a second it draws. A
+still image from `/mcav image` is sent twice a second, every eighth time as a keyframe, and a client that missed it, for
+example while it compiled the pack's shaders as it first drew the screen, shows it on the next frame it draws. A screen
+whose frames stop, such as a paused video or a page that does not change, sends its last picture once more as a keyframe
+after about three seconds without a frame, and again whenever a viewer's link opens, so the newest frame stays one every
+client can decode.
 
 ## Part 9: The encoder
 
@@ -763,20 +774,23 @@ A frame becomes a keyframe when there's nothing to predict from: the first frame
 just started watching and holds no picture yet (the screen asks for a keyframe then), every 120th frame, and the first
 frame once the last keyframe is four seconds old (the screen asks for that one too), so a viewer who missed something
 never waits longer than four seconds and one frame, whatever the frame rate. Every other frame is a P frame that
-predicts from the frame just before it, even across a cut to a completely different picture: there the P frame simply
-uses SOLID, PALETTE and PATTERN leaves like a keyframe would.
+predicts from the last keyframe and names its id, even across a cut to a completely different picture: there the P frame
+simply uses SOLID, PALETTE and PATTERN leaves like a keyframe would. A P frame that comes out too big for the P bank
+becomes a keyframe instead, as described below. A screen without a P slot, such as a single map with the default page
+slots, gets only keyframes, because no slot is left for a P frame.
 
 ### Motion search
 
 For every 32x32 and 16x16 square of a P frame, the encoder looks for the vector that best predicts it from the last
-picture. Trying every vector within 24 pixels would be 49 × 49 = 2,401 tries per square, far too slow, so it searches
+keyframe. Trying every vector within 24 pixels would be 49 × 49 = 2,401 tries per square, far too slow, so it searches
 cleverly:
 
 1. Start from good guesses. Things that moved last frame usually keep moving the same way, so the search starts from the
    vectors this square and its neighbors had in the previous frame, and from no motion at all.
-2. Search small pictures first. It searches on copies of both pictures shrunk to half their width and height (each pixel
-   the average of four), where a vector of 24 pixels is only 12 long, and for a 32x32 square first on copies shrunk to a
-   quarter, where it's 6 long. Then it refines the best vector at full size. (`FAST` skips the quarter size.)
+2. Search small pictures first. It searches on copies of the frame and the last keyframe shrunk to half their width and
+   height (each pixel the average of four), where a vector of 24 pixels is only 12 long, and for a 32x32 square first on
+   copies shrunk to a quarter, where it's 6 long. Then it refines the best vector at full size. (`FAST` skips the
+   quarter size.)
 3. Diamond steps. From the best point so far, it tries the points one step away up, down, left and right, moves to the
    best, and repeats until no neighbor is better: a short walk downhill instead of 2,401 tries.
 
@@ -853,14 +867,16 @@ smaller video, and at worst the dithered maps.
 
 ### Staying inside the page slots
 
-A frame must fit the screen's page slots (98,048 bytes for eight), and a frame can never be more than 131,071 bytes.
-When a frame comes out too big, which happens with keyframes of busy pictures, the encoder searches it again with the
-λ raised by √2 (about 1.41) each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the
-smallest one that fits. If it's still too big, it writes the simplest frame there is: a P frame with nothing changed,
-or a keyframe of one solid 32x32 leaf per superblock, which even at 4096x4096 is at most 76,064 bytes (the header, a
-26,892-byte index and 49,152 bytes of colors). Live screens can also give the encoder a time budget per frame: when it
-runs out, the superblocks not yet searched get the cheapest choice (SKIP, or a solid color in a keyframe), and the next
-frames fix them.
+A keyframe must fit the screen's key bank and a P frame its P bank (Part 7), the two together its page slots (98,048
+bytes for eight), and a frame can never be more than 131,071 bytes. When a P frame comes out too big, the encoder writes
+a keyframe instead, without retrying the P frame. When a keyframe comes out too big, which happens with busy pictures,
+the encoder searches it again with the λ raised by √2 (about 1.41) each time, up to sixteen times (256 times the λ), so
+the frame keeps a λ within √2 of the smallest one that fits. If it's still too big, it writes the simplest keyframe
+there is: one solid 32x32 leaf per superblock, which even at 4096x4096 is at most 76,064 bytes (the header, a
+26,892-byte index and 49,152 bytes of colors). So the key bank is half the page slots, rounded up, or, if more, as many
+as that keyframe needs at the video's size, and at most all of them; the P bank is the rest. Live screens can also give
+the encoder a time budget per frame: when it runs out, the superblocks not yet searched get the cheapest choice (SKIP,
+or a solid color in a keyframe), and the next frames fix them.
 
 ### Writing the frame
 
@@ -869,15 +885,15 @@ SKIP leaf isn't stored at all (its presence bit is 0); in a keyframe every super
 
 ### The closed loop
 
-The encoder doesn't predict the next frame from the source picture: it predicts from the picture the decoder will show,
-which it already has, because it drew every chosen leaf to measure it. So encoder and decoder hold exactly the same
-picture, and errors never pile up between them. With verification on, the encoder also decodes every frame it writes
-with MCAV's decoder and checks that the picture is the one it drew; if not, it stops (that would be a bug, and a P frame
-built on a wrong picture would be wrong everywhere).
+The encoder doesn't predict a P frame from the source picture of the last keyframe: it predicts from the picture the
+decoder shows for that keyframe, which it already has, because it drew every chosen leaf to measure it. So encoder and
+decoder hold exactly the same picture, and errors never pile up between them. With verification on, the encoder also
+decodes every frame it writes with MCAV's decoder and checks that the picture is the one it drew; if not, it stops (that
+would be a bug, and a P frame built on a wrong picture would be wrong everywhere).
 
 ### Many threads, the same bytes
 
-Every superblock's search depends only on the source frame and the last picture, never on a neighboring superblock. So
+Every superblock's search depends only on the source frame and the last keyframe, never on a neighboring superblock. So
 the encoder hands superblocks to all its threads at once, and gathers the results in order. Whether it runs on one
 thread or twelve, it writes exactly the same bytes; the tests check that.
 
@@ -947,8 +963,8 @@ says what it is for:
 6. Kernels: the small loops that do almost all the arithmetic, in Java, and the binding that calls the native library
    instead when it loads.
 7. The writer: the index, and the simplest frame there is, for when nothing else fits.
-8. The reference: putting the chosen leaves together into the picture the next frame predicts from, and checking it
-   against the decoder.
+8. The reference: putting the chosen leaves together into the frame's picture, which later P frames predict from when
+   the frame is a keyframe, and checking it against the decoder.
 9. Workers: the threads, and how a frame's superblocks are shared out among them.
 
 ### How much work it does
@@ -982,8 +998,8 @@ thread or twelve, the bytes are the same.
 
 ### How I know it's right
 
-A codec that's wrong by one in one pixel is wrong forever, because every P frame builds on the last picture. So every
-part is checked against something that was written separately:
+A codec that's wrong by one in one pixel of a keyframe is wrong in every P frame until the next keyframe, because every
+P frame builds on the last keyframe. So every part is checked against something that was written separately:
 
 - Exact examples. Tests feed hand-written frames to the decoder and compare every pixel with values worked out by hand,
   like the worked example in [Reconstruction](#reconstruction-the-exact-rules), and check the encoder's bytes for small
@@ -1029,7 +1045,8 @@ spent where a palette would have done better. With them went the things only the
 that estimated global motion, the half-pixel interpolation, the per-frame descriptor table, and the second, larger way
 of writing the index for frames those tables couldn't address. I also dropped what the encoder never wrote at all (three
 compact classes and the 2 KB codebook they needed), and the option of predicting every frame from the last keyframe
-instead of the previous frame (it made streams 14 to 65 % bigger).
+instead of the previous frame (it made streams 14 to 65 % bigger). MCAV has since made that the rule, so that a skipped
+P frame doesn't stop the ones after it.
 
 The old MCV2 also had a second, slow search for pre-encoded files, which tried every way of splitting every square and
 several global motions per frame. There, it was worth it: the live search needed 6.5 % more rate on the proxy and 9.5 %
@@ -1042,7 +1059,7 @@ Features interact, so after the removal I measured the remaining ones again on t
 
 | Feature | Minecraft proxy | Minecraft gameplay | Average | |
 |---|---:|---:|---:|---|
-| Prediction from the previous frame | +94.6 % | +61.3 % | +78.0 % | kept |
+| Inter-frame prediction | +94.6 % | +61.3 % | +78.0 % | kept |
 | 16x16 and 8x8 leaves | +109.0 % | +13.5 % | +61.2 % | kept |
 | Palettes | +15.4 % | +45.6 % | +30.5 % | kept |
 | Derived offsets | +25.3 % | +19.0 % | +22.1 % | kept |
@@ -1102,6 +1119,13 @@ Here is what one viewer's connection carries for 1080p at 30 frames a second, af
 | Minecraft proxy | 2.08 Mbit/s, VMAF 75.6 | 10.4 Mbit/s, VMAF 33.4 | 125.5 Mbit/s, VMAF 96.9 |
 | Minecraft gameplay | 9.32 Mbit/s, VMAF 73.8 | 10.9 Mbit/s, VMAF 10.9 | 178.3 Mbit/s, VMAF 99.5 |
 
+The MCV2 column uses measurements with P frames that predict from the frame before them; [Part
+11](#part-11-what-i-took-out-and-why) gives the cost of predicting from the last keyframe. Before zlib, a frame at eight
+slots (pictures up to 3264x3264) uses at most 4 pages of 16,384 bytes, so your screen sends each viewer at most 4 ×
+16,384 × 30 = 1,966,080 bytes a second (15.7 Mbit/s) at 30 frames a second. The busiest screen of MCAV's in-game test
+sessions comes to at most about 671 kB/s (5.4 Mbit/s) before zlib, below the dithered wall's 10.4 and 10.9 Mbit/s in the
+table.
+
 The dithered wall under a budget never shows a whole frame, which is why its VMAF is so low; sending every change shows
 the video well, but at a rate no server can give each player.
 
@@ -1150,7 +1174,7 @@ Each bar is the BD-rate on the wire of the encoder with that one feature turned 
 | Feature turned off | Minecraft proxy | Minecraft gameplay | Average |
 |---|---:|---:|---:|
 | Palettes | +26.0 % | +151.0 % | +88.5 % |
-| Prediction from the previous frame (every frame a keyframe) | +96.4 % | +57.5 % | +76.9 % |
+| Inter-frame prediction (every frame a keyframe) | +96.4 % | +57.5 % | +76.9 % |
 | 16x16 and 8x8 leaves (only 32x32 leaves) | +90.7 % | +7.2 % | +48.9 % |
 | Solid leaves | +24.4 % | +23.1 % | +23.7 % |
 | Local motion (no motion vectors) | +28.0 % | +14.6 % | +21.3 % |
@@ -1161,9 +1185,9 @@ Each bar is the BD-rate on the wire of the encoder with that one feature turned 
 | Patterns | +11.4 % | +0.5 % | +5.9 % |
 
 Every tool earns its place: the weakest, patterns, still saves 5.9 % on average, nearly all of it on the proxy, where
-blocks and fences make stripes everywhere. Palettes are worth the most on gameplay, where a moving picture that the last
-frame can't predict well enough is cheapest to draw again from two colors; prediction from the previous frame is worth
-the most on the proxy, which is no surprise: most of a video is the same as the frame before it.
+blocks and fences make stripes everywhere. Palettes are worth the most on gameplay, where a moving picture that the
+reference can't predict well enough is cheapest to draw again from two colors; inter-frame prediction is worth the most
+on the proxy, where much of the picture stays the same.
 
 ### What it costs to decode
 
@@ -1178,7 +1202,7 @@ times are the mean GPU time per rendered frame:
 | brings a new keyframe | 5.5 ms | 5.4 ms |
 | brings no new video | 4.4 ms | 4.5 ms |
 
-The decode itself runs once per video frame; on the rendered frames in between, the chain copies the held picture and
+The decode itself runs once per video frame; on the rendered frames in between, the chain copies the shown picture and
 draws it. A game running at 60 frames a second has 16.7 ms for each, so MCV2 takes about a third of that on this GPU,
 and much less on any dedicated graphics card. For comparison, the old MCV2's pack took 7.0, 7.8 and 5.5 ms on the same
 proxy content and 7.6, 8.4 and 5.2 ms on the same gameplay content, decoding the streams of its live search, and 7.2,
@@ -1371,10 +1395,6 @@ burst of 5; a player without the mod sees MCV2 screens as before.
   backend, which was never tested; the window is lower than the transport strip of the screens playing (a small window
   with many screens); or the hidden page frames are out of view: the decoder only runs while one is drawn, so look at
   the wall.
-- The picture freezes and jumps every few seconds. The client draws fewer frames a second than the video has, and a
-  missed frame is repaired only by a keyframe the client draws while it is the newest frame, so the slower the client,
-  the more keyframes it misses too: one that draws a frame every few seconds can show the same picture for minutes. A
-  faster client fixes it, and so does a lower frame rate for the screen (`maximumFrameRate` in the API).
 - The pack doesn't download. Behind Velocity or BungeeCord, set `mcv2.pack.hosting` to `http` with a port the players
   can reach, or to `website`.
 - The screen steps down. Its encoder takes longer than the video gives a frame, and the message says by how much. Give
@@ -1525,7 +1545,7 @@ matter:
 |---|---|---|
 | `settings(Mcv2.Settings)` | `Mcv2.Settings.DEFAULT` | The preset: `DEFAULT` or `FAST` ([presets](#presets)) |
 | `video(width, height)` | the wall's native size, 128 pixels per map | The resolution of the video, up to 4096 on a side; the pack scales it to the wall |
-| `pageSlots(n)` | 8, or one per map of a smaller wall | How many pages a frame may have (8 carry 98,048 bytes); the encoder keeps every frame inside them |
+| `pageSlots(n)` | 8, or one per map of a smaller wall | How many pages a frame may have (8 carry 98,048 bytes); the pages split into a key bank, the larger of `ceil(n / 2)` and the pages of the simplest keyframe but at most `n`, and a P bank of the rest: 4 + 4 at eight slots, 7 + 1 at 4096x4096, 1 + 0 at one slot; the encoder keeps every frame inside them |
 | `maximumFrameRate(framesPerSecond)` | 30 | Sources that paint faster, such as a browser, are thinned to it: a client decodes at most one frame per frame it draws. Encoded frames leave in order, at least one period of this rate apart, so a client drawing at this rate takes in each before the next. Set 0 to turn off both limits |
 | `backlogLimit(bytes)`, `unsentLimit(bytes)` | 128 KiB, 32 KiB | Per-viewer backpressure: a viewer whose connection falls behind skips to the next frame they can decode, without holding back the others ([pages on maps](#part-7-pages-on-maps)) |
 
@@ -1536,9 +1556,12 @@ smaller video sizes it may step down to, and the `resizer` offers a size's pack 
 #### Pre-encoding a file
 
 `Mcv2FileEncoder` encodes a video file ahead of time, inside a budget, into a stream of frames, each written as its
-length (a little-endian 32-bit integer) and its bytes. Every frame fits the page slots a wall of the video's own size
-has by default (one map for every 128x128 pixels, eight slots at most), because a screen drops a frame that doesn't fit,
-and a stream encoded ahead can't send a fresh keyframe to recover. Encode off the main thread:
+length (a little-endian 32-bit integer) and its bytes. Every keyframe fits the key bank and every P frame the P bank of
+the page slots a wall of the video's own size has by default (one map for every 128x128 pixels, eight slots at most),
+and a wall whose P bank is empty gets every frame as a keyframe, because a screen drops a frame that doesn't fit, and a
+stream encoded ahead can't send a fresh keyframe to recover. If you play a stream encoded before P frames predicted from
+the last keyframe, it draws only each keyframe and the P frame after it, so encode the file again. Encode off the main
+thread:
 
 ```java
 import java.io.BufferedOutputStream;
@@ -1591,14 +1614,9 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
   854x480 window with one screen of eight slots, 25 at 1080p), and the chain covers them with the scene row just below,
   so a detailed sky or ceiling smears there; every screen's picture shows over those rows as anywhere else. A window
   lower than the strip shows no MCV2 picture and leaves the view as it is.
-- Missed frames. A client that draws fewer frames than the video has, or takes in two frames before it draws one, misses
-  frames, and a missed frame is repaired only by a keyframe the client draws while it is the newest frame. Keyframes
-  come at most four seconds and one frame apart, but a slow client draws on few of them: one that draws a frame every
-  two seconds keeps a picture for minutes on average.
-- Keyframe-only video. In my tests, screens created by `/mcav video map` drew only their keyframes: after a player
-  rejoined, the screen showed that player no picture at all; a looping video's picture stayed at the loop's first
-  frames; and a playing video's picture changed only at keyframes, about every four seconds. A screen created by
-  `/mcav vm create` drew the P frames between its keyframes. I haven't found the cause.
+- Missed frames. A client that draws fewer frames than the video has, or takes in two frames before it draws one, never
+  shows the frames it misses. Every P frame predicts from the held keyframe, not from the frame before it, so whenever
+  the client draws, it shows the newest frame it took in.
 - Sound. The audio web page keeps a little sound buffered, so its sound comes a moment after the wall shows the same
   picture, with MCV2 as with the dithered maps. The plugin doesn't delay the picture to match.
 
@@ -1614,7 +1632,7 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
 | block | a square of pixels a codec codes as one piece |
 | clamp | to force a number into a range: clamp(300, 0, 255) = 255 |
 | codec | an encoder and a decoder for one format |
-| COMPACT | MCV2's leaf mode for a moved copy of the held picture plus a small correction |
+| COMPACT | MCV2's leaf mode for a moved copy of the held keyframe plus a small correction |
 | CRC32 | a 32-bit checksum that changes with almost any damage to the bytes it's computed from |
 | decoder | the program that turns a stream back into pictures |
 | descriptor | one byte per square of the block tree: its mode and quantizer |
@@ -1666,7 +1684,7 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
 | scene cut | a frame where the picture changes completely, such as a cut to another camera |
 | shader | a small program that runs on the GPU |
 | SIMD, vector instructions | processor instructions that do the same operation on several numbers at once |
-| SKIP | MCV2's leaf mode for "the same as the held picture" |
+| SKIP | MCV2's leaf mode for "the same as the held keyframe" |
 | SSIM | structural similarity: a quality score comparing small neighborhoods |
 | superblock | a 32x32 square, the root of one block tree |
 | symbol | six bits of a page, carried by one map pixel |

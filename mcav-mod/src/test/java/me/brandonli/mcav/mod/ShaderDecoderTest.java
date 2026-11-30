@@ -48,7 +48,7 @@ final class ShaderDecoderTest {
   private static final boolean TESTED_IRIS = true;
   private static final boolean UNTESTED_IRIS = false;
 
-  private static final String PACK_CONSTANTS = PackLayoutTest.packConstants("7u", "2", "0", 1);
+  private static final String PACK_CONSTANTS = PackLayoutTest.packConstants("7u", "2", "0", "2", 1);
   private static final PackLayout LAYOUT = PackLayout.parse(PACK_CONSTANTS).orElseThrow();
 
   private static final byte[] PAGE = MapFixtures.colors(MapFixtures.pageSymbols(7, 1));

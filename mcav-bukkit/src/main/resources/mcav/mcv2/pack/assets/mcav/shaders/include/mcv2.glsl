@@ -78,13 +78,19 @@ uint mcv2TexelWord(vec4 texel) {
     return channels.x | (channels.y << 8u) | (channels.z << 16u) | (channels.w << 24u);
 }
 
-#if defined(MCV2_PASS_BYTES) || defined(MCV2_PASS_CRC) || defined(MCV2_PASS_PAGES) || defined(MCV2_PASS_VIEW)
+#if defined(MCV2_PASS_BYTES) || defined(MCV2_PASS_CRC) || defined(MCV2_PASS_PAGES) || defined(MCV2_PASS_STATUS)
+
+const int MCV2_BANK_FIRST_SLOT = MCV2_KEY_BANK ? MCV2_FIRST_SLOT : MCV2_FIRST_SLOT + MCV2_KEY_SLOTS;
+const int MCV2_BANK_SLOTS = MCV2_KEY_BANK ? MCV2_KEY_SLOTS : MCV2_PAGE_SLOTS - MCV2_KEY_SLOTS;
 
 ivec3 mcv2PageByteAt(ivec2 size, int pageIndex, int byteIndex) {
     int pixel = byteIndex / 3;
-    int row = mcv2SlotRow(size.x, MCV2_FIRST_SLOT + pageIndex) + pixel / size.x;
+    int row = mcv2SlotRow(size.x, MCV2_BANK_FIRST_SLOT + pageIndex) + pixel / size.x;
     return ivec3(mcv2FromTop(size, pixel % size.x, row), byteIndex % 3);
 }
+#endif
+
+#if defined(MCV2_PASS_BYTES) || defined(MCV2_PASS_CRC) || defined(MCV2_PASS_PAGES) || defined(MCV2_PASS_VIEW)
 
 int mcv2DescriptorRow(int width) {
     return mcv2DescriptorRowOf(width, MCV2_SCREEN_INDEX);
@@ -152,7 +158,7 @@ void main() {
     ivec2 size = textureSize(MainSampler, 0);
     ivec2 texel = ivec2(gl_FragCoord.xy);
     int offset = (texel.y * MCV2_BYTES_WIDTH + texel.x) * 4;
-    if (offset + 3 >= MCV2_PAGE_SLOTS * MCV2_PAGE_CAPACITY || !mcv2StripFits(size)) {
+    if (offset + 3 >= MCV2_BANK_SLOTS * MCV2_PAGE_CAPACITY || !mcv2StripFits(size)) {
         fragColor = vec4(0.0);
         return;
     }
@@ -247,6 +253,10 @@ void main() {
     }
     int columnIndex = int(gl_FragCoord.x);
     int page = columnIndex / MCV2_CRC_CHUNKS;
+    if (page >= MCV2_BANK_SLOTS) {
+        fragColor = vec4(0.0);
+        return;
+    }
     int first = (columnIndex % MCV2_CRC_CHUNKS) * MCV2_CRC_CHUNK_BYTES;
     uint checksum = 0u;
     for (int byteIndex = first; byteIndex < first + MCV2_CRC_CHUNK_BYTES; byteIndex += 3) {
@@ -286,6 +296,10 @@ void main() {
     }
     int columnIndex = int(gl_FragCoord.x);
     int page = columnIndex / 4;
+    if (page >= MCV2_BANK_SLOTS) {
+        fragColor = vec4(0.0);
+        return;
+    }
     int field = columnIndex % 4;
     if (field == 1) {
         fragColor = mcv2WordTexel(mcv2PageWord(size, page, 12));
@@ -307,7 +321,7 @@ void main() {
     bool valid = mcv2PageWord(size, page, 0) == 0x3150434Du && mcv2PageByte(size, page, 4) == 1u
         && mcv2PageByte(size, page, 5) == 6u && type <= 1u && mcv2PageWord(size, page, 8) == MCV2_STREAM_ID
         && number == uint(page) && number < count && total >= uint(MCV2_HEADER_BYTES) && total <= uint(MCV2_MAX_FRAME_BYTES)
-        && total <= uint(MCV2_PAGE_SLOTS) * capacity
+        && total <= uint(MCV2_BANK_SLOTS) * capacity
         && count == (total + capacity - 1u) / capacity;
     if (valid) {
         int length = MCV2_PAGE_HEADER + int(min(capacity, total - number * capacity));
@@ -346,13 +360,12 @@ uint mcv2Word(sampler2D source, int columnIndex) {
 
 void main() {
     uvec4 first = mcv2Bytes(PagesSampler, 0);
-    bool keyframe = first.y == 1u;
     uint frameId = mcv2Word(PagesSampler, 1);
     uint referenceId = mcv2Word(PagesSampler, 2);
     uint total = mcv2Word(PagesSampler, 3);
     int count = int(first.z);
-    bool valid = first.x == 1u && count >= 1 && count <= MCV2_PAGE_SLOTS;
-    for (int page = 1; page < MCV2_PAGE_SLOTS; ++page) {
+    bool valid = first.x == 1u && first.y == (MCV2_KEY_BANK ? 1u : 0u) && count >= 1 && count <= MCV2_BANK_SLOTS;
+    for (int page = 1; page < MCV2_BANK_SLOTS; ++page) {
         if (page < count) {
             uvec4 head = mcv2Bytes(PagesSampler, page * 4);
             valid = valid && head.x == 1u && head.y == first.y && head.z == first.z
@@ -360,20 +373,27 @@ void main() {
                 && mcv2Word(PagesSampler, page * 4 + 3) == total;
         }
     }
-    bool previousValid = (mcv2Bytes(StateSampler, 0).x & 1u) != 0u;
+    uvec4 state = mcv2Bytes(StateSampler, 0);
+    bool shownValid = (state.x & 1u) != 0u;
+    bool keyValid = (state.y & 1u) != 0u;
     uint lastId = mcv2Word(StateSampler, 1);
+    uint keyId = mcv2Word(StateSampler, 2);
     uint delta = frameId - lastId;
     // A keyframe can restart the sender without a resource reload.
-    bool newer = !previousValid || (delta > 0u && (keyframe || delta < 0x80000000u));
-    bool fromPrevious = previousValid && referenceId == lastId;
+    bool newKey = !keyValid || frameId != keyId;
+    bool newer = !shownValid || (delta > 0u && delta < 0x80000000u);
+    bool fromKey = keyValid && referenceId == keyId && newer;
     DataBytes = int(total);
-    bool decode = valid && newer && (keyframe || fromPrevious)
+    bool accepted = valid && (MCV2_KEY_BANK ? newKey : fromKey)
         && mcv2HeaderValid(frameId, referenceId, first.y);
+    bool success = accepted || (!MCV2_KEY_BANK && state.z == 1u);
+    bool keyframeOnly = !MCV2_KEY_BANK && success && !accepted;
+    uint shownId = keyframeOnly ? keyId : frameId;
     int columnIndex = int(gl_FragCoord.x);
     if (columnIndex == 0) {
-        fragColor = mcv2Texel(uvec4(decode ? 1u : 0u, keyframe ? 1u : 0u, 0u, uint(count)));
+        fragColor = mcv2Texel(uvec4(success ? 1u : 0u, MCV2_KEY_BANK ? 1u : 0u, accepted ? 1u : 0u, uint(count)));
     } else if (columnIndex == 1) {
-        fragColor = mcv2WordTexel(frameId);
+        fragColor = mcv2WordTexel(shownId);
     } else if (columnIndex == 2) {
         fragColor = mcv2WordTexel(total);
     } else {
@@ -518,7 +538,7 @@ uint mcv2Resolve(ivec2 pixel, Mcv2Frame frame) {
 void main() {
     ivec2 cell = ivec2(gl_FragCoord.xy);
     uvec4 status = uvec4(texelFetch(StatusSampler, ivec2(0, 0), 0) * 255.0 + 0.5);
-    if (status.x != 1u) {
+    if (status.z != 1u) {
         fragColor = vec4(0.0);
         return;
     }
@@ -559,13 +579,14 @@ void main() {
 #ifdef MCV2_PASS_DECODE
 uniform sampler2D CellsSampler;
 uniform sampler2D PreviousSampler;
+uniform sampler2D KeySampler;
 layout(location = 1) flat in uvec4 DecodeStatus;
 layout(location = 2) flat in uvec2 DecodeFrame;
 layout(location = 0) out vec4 fragColor;
 
 vec3 mcv2Predict(ivec2 pixel, ivec2 motion) {
     ivec2 position = clamp(pixel + motion, ivec2(0), ivec2(MCV2_VIDEO_WIDTH, MCV2_VIDEO_HEIGHT) - 1);
-    return floor(texelFetch(PreviousSampler, position, 0).rgb * 255.0 + 0.5);
+    return floor(texelFetch(KeySampler, position, 0).rgb * 255.0 + 0.5);
 }
 
 float mcv2CompactNode(int offset, ivec2 node) {
@@ -621,8 +642,11 @@ vec3 mcv2Decode(ivec2 pixel) {
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    if (DecodeStatus.x != 1u) {
+    if (DecodeStatus.z != 1u) {
         fragColor = texelFetch(PreviousSampler, pixel, 0);
+        if (DecodeStatus.x == 1u) {
+            fragColor = texelFetch(KeySampler, pixel, 0);
+        }
         return;
     }
     vec3 color = mcv2Decode(pixel);
@@ -640,17 +664,23 @@ void main() {
     int columnIndex = int(gl_FragCoord.x);
     vec4 kept = texelFetch(StateSampler, ivec2(columnIndex, 0), 0);
     uvec4 status = uvec4(texelFetch(StatusSampler, ivec2(0, 0), 0) * 255.0 + 0.5);
-    if (status.x != 1u) {
+    bool keyBank = status.y == 1u;
+    if (keyBank && columnIndex == 0) {
+        kept.b = 0.0;
+    }
+    if (status.z != 1u) {
         fragColor = kept;
         return;
     }
     uint frameId = mcv2TexelWord(texelFetch(StatusSampler, ivec2(1, 0), 0));
+    vec4 frameTexel = mcv2WordTexel(frameId);
     if (columnIndex == 0) {
-        fragColor = mcv2Texel(uvec4(1u, 0u, 0u, 255u));
+        uvec4 keptBytes = uvec4(kept * 255.0 + 0.5);
+        fragColor = mcv2Texel(uvec4(1u, keyBank ? 1u : keptBytes.g, keyBank ? 1u : keptBytes.b, 255u));
     } else if (columnIndex == 1) {
-        fragColor = mcv2WordTexel(frameId);
+        fragColor = frameTexel;
     } else if (columnIndex == 2) {
-        fragColor = vec4(0.0);
+        fragColor = keyBank ? frameTexel : kept;
     } else {
         fragColor = mcv2WordTexel(mcv2TexelWord(kept) + 1u);
     }
@@ -996,8 +1026,12 @@ void mcv2TextVertex() {
     if (pageScreen >= 0) {
 
         int page = mcv2PageBits(Sampler0, 128, 16);
-        if (page < MCV2_SCREEN_SLOTS[pageScreen]) {
-            int slot = MCV2_SCREEN_FIRST_SLOTS[pageScreen] + page;
+        bool keyframe = mcv2PageBits(Sampler0, 48, 16) == 1;
+        int keySlots = MCV2_SCREEN_KEY_SLOTS[pageScreen];
+        int bankSlots = keyframe ? keySlots : MCV2_SCREEN_SLOTS[pageScreen] - keySlots;
+        int bankOffset = keyframe ? 0 : keySlots;
+        if (page < bankSlots) {
+            int slot = MCV2_SCREEN_FIRST_SLOTS[pageScreen] + bankOffset + page;
             gl_Position = mcv2Place(UV0, 0.0, float(mcv2SlotRow(width, slot)), float(width), float(mcv2SlotRow(width, slot + 1)));
             mcv2Kind = 1;
             mcv2Slot = slot;

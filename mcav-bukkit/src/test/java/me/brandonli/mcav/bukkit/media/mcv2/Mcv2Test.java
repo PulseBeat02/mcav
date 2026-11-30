@@ -18,14 +18,18 @@
 package me.brandonli.mcav.bukkit.media.mcv2;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.ForkJoinPool;
@@ -42,6 +46,10 @@ final class Mcv2Test {
   private static final int PARALLEL_FRAME_HEIGHT = 96;
 
   private static final int LAMBDA = 72;
+
+  private static final int PREDICTED_FRAME_COUNT = 4;
+
+  private static final int PREDICTION_COLOR_STEP = 20;
 
   @Test
   void shouldWriteTheHandComputedUniformKeyframeAndPredictedGolden() {
@@ -83,19 +91,35 @@ final class Mcv2Test {
   private void assertReconstructsEveryFrame(final Mcv2.Settings settings, final Random random) {
     try (final ForkJoinPool pool = new ForkJoinPool(4)) {
       final Mcv2 encoder = new Mcv2(settings, pool, 4, Mcv2.Verification.VERIFIED);
-      byte[] reference = null;
+      byte[] keyReconstruction = null;
+      long keyframeId = -1;
       for (int index = 0; index < 12; index++) {
-        reference = this.reconstructCheckedFrame(encoder, random, index, reference);
+        final Mcv2Decoder.Frame frame = this.reconstructCheckedFrame(encoder, random, index, keyReconstruction, keyframeId);
+        final boolean keyframe = frame.isKeyframe();
+        final byte[] reconstruction = encoder.getReference().orElseThrow();
+        final long frameId = frame.getFrameId();
+        keyReconstruction = keyframe ? reconstruction : keyReconstruction;
+        keyframeId = keyframe ? frameId : keyframeId;
       }
     }
   }
 
-  private byte[] reconstructCheckedFrame(final Mcv2 encoder, final Random random, final int index, final byte @Nullable [] previous) {
+  private Mcv2Decoder.Frame reconstructCheckedFrame(
+    final Mcv2 encoder,
+    final Random random,
+    final int index,
+    final byte @Nullable [] keyReconstruction,
+    final long keyframeId
+  ) {
     final byte[] picture = new byte[65 * 37 * 3];
     random.nextBytes(picture);
     final byte[] data = encoder.encode(picture, 65, 37, index);
     final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
-    final byte[] reference = Mcv2Decoder.decode(frame, previous, frame.getReferenceId());
+    final long expectedReferenceId = frame.isKeyframe() ? index : keyframeId;
+    final long referenceId = frame.getReferenceId();
+    assertEquals(expectedReferenceId, referenceId);
+
+    final byte[] reference = Mcv2Decoder.decode(frame, keyReconstruction, keyframeId);
     final byte[] encoderReference = encoder.getReference().orElseThrow();
     assertArrayEquals(reference, encoderReference);
 
@@ -104,15 +128,187 @@ final class Mcv2Test {
 
     final boolean withinLimit = data.length <= Mcv2Decoder.MAXIMUM_FRAME_BYTES;
     assertTrue(withinLimit);
-    if (frame.isKeyframe()) {
-      return reference;
+
+    return frame;
+  }
+
+  @Test
+  void shouldPredictEveryPFrameFromTheLastKeyframe() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      final byte[] keyframe = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      final byte[] keyReconstruction = Mcv2Decoder.decode(keyframe, null, 0);
+      for (int id = 1; id <= PREDICTED_FRAME_COUNT; id++) {
+        Arrays.fill(source, (byte) (id * PREDICTION_COLOR_STEP));
+        final byte[] data = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, id);
+        final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
+        final boolean keyframeKind = frame.isKeyframe();
+        assertFalse(keyframeKind);
+
+        final long referenceId = frame.getReferenceId();
+        assertEquals(0, referenceId);
+
+        final byte[] expected = encoder.getReference().orElseThrow();
+        final byte[] decoded = assertDoesNotThrow(() -> Mcv2Decoder.decode(frame, keyReconstruction, 0));
+        assertArrayEquals(expected, decoded);
+      }
     }
+  }
 
-    final int expectedReferenceId = index - 1;
-    final long referenceId = frame.getReferenceId();
-    assertEquals(expectedReferenceId, referenceId);
+  @Test
+  void shouldPredictFromANewKeyframeAfterARequest() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      encoder.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      encoder.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      encoder.requestKeyframe();
+      Arrays.fill(source, (byte) 40);
+      final byte[] data = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, 2);
+      final Mcv2Decoder.Frame keyframe = Mcv2Decoder.parse(data);
+      final boolean requestedKeyframe = keyframe.isKeyframe();
+      assertTrue(requestedKeyframe);
 
-    return reference;
+      final long keyframeId = keyframe.getFrameId();
+      assertEquals(2, keyframeId);
+
+      final long keyframeReferenceId = keyframe.getReferenceId();
+      assertEquals(keyframeId, keyframeReferenceId);
+
+      final byte[] keyReconstruction = Mcv2Decoder.decode(keyframe, null, keyframeId);
+      for (int offset = 1; offset <= PREDICTED_FRAME_COUNT; offset++) {
+        Arrays.fill(source, (byte) (40 + offset * PREDICTION_COLOR_STEP));
+        final byte[] predicted = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, keyframeId + offset);
+        final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(predicted);
+        final boolean keyframeKind = frame.isKeyframe();
+        assertFalse(keyframeKind);
+
+        final long referenceId = frame.getReferenceId();
+        assertEquals(keyframeId, referenceId);
+
+        final byte[] expected = encoder.getReference().orElseThrow();
+        final byte[] decoded = assertDoesNotThrow(() -> Mcv2Decoder.decode(frame, keyReconstruction, keyframeId));
+        assertArrayEquals(expected, decoded);
+      }
+    }
+  }
+
+  @Test
+  void shouldEncodeAPFrameTooBigForItsSlotsAsAKeyframe() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2.Settings settings = Mcv2.Settings.DEFAULT.withLambda(0);
+      final Mcv2 unlimited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final Mcv2 limited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      limited.setFrameLimit(SINGLE_BLOCK_KEYFRAME_BYTES);
+      limited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      new Random(17).nextBytes(source);
+      final byte[] unrestricted = unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame unrestrictedFrame = Mcv2Decoder.parse(unrestricted);
+      final boolean unrestrictedKeyframe = unrestrictedFrame.isKeyframe();
+      assertFalse(unrestrictedKeyframe);
+
+      final boolean exceedsSlots = unrestricted.length > SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(exceedsSlots);
+
+      final byte[] data = limited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
+      final boolean keyframe = frame.isKeyframe();
+      assertTrue(keyframe);
+
+      final boolean fitsSlots = data.length <= SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(fitsSlots);
+
+      final long referenceId = frame.getReferenceId();
+      assertEquals(1, referenceId);
+
+      final byte[] expected = limited.getReference().orElseThrow();
+      final byte[] decoded = assertDoesNotThrow(() -> Mcv2Decoder.decode(frame, null, 0));
+      assertArrayEquals(expected, decoded);
+    }
+  }
+
+  @Test
+  void shouldKeepAPFrameWithinItsOwnLimitAboveTheKeyframeLimit() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2.Settings settings = Mcv2.Settings.DEFAULT.withLambda(0);
+      final Mcv2 unlimited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final Mcv2 limited = new Mcv2(settings, pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      limited.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      new Random(17).nextBytes(source);
+      final byte[] unrestricted = unlimited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame unrestrictedFrame = Mcv2Decoder.parse(unrestricted);
+      final boolean unrestrictedKeyframe = unrestrictedFrame.isKeyframe();
+      assertFalse(unrestrictedKeyframe);
+
+      final boolean exceedsKeyframeLimit = unrestricted.length > SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(exceedsKeyframeLimit);
+
+      limited.setFrameLimit(SINGLE_BLOCK_KEYFRAME_BYTES, unrestricted.length);
+      final byte[] data = limited.encode(source, ROOT_SIZE, ROOT_SIZE, 1);
+      final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(data);
+      final boolean keyframe = frame.isKeyframe();
+      assertFalse(keyframe);
+
+      final boolean fitsPredictedFrameLimit = data.length <= unrestricted.length;
+      assertTrue(fitsPredictedFrameLimit);
+
+      final boolean exceedsLimitedKeyframeLimit = data.length > SINGLE_BLOCK_KEYFRAME_BYTES;
+      assertTrue(exceedsLimitedKeyframeLimit);
+    }
+  }
+
+  @Test
+  void shouldSendEveryFrameAsAKeyframeWithoutPSlots() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      encoder.setKeyframesOnly(true);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      final List<Boolean> keyframes = new ArrayList<>();
+      for (int id = 0; id <= PREDICTED_FRAME_COUNT; id++) {
+        Arrays.fill(source, (byte) (id * PREDICTION_COLOR_STEP));
+        encoder.encode(source, ROOT_SIZE, ROOT_SIZE, id);
+        final Optional<Mcv2.Statistics> statistics = encoder.getStatistics();
+        final boolean keyframe = statistics.map(Mcv2.Statistics::isKeyframe).orElse(false);
+        keyframes.add(keyframe);
+      }
+
+      final List<Boolean> expected = Collections.nCopies(PREDICTED_FRAME_COUNT + 1, true);
+      assertEquals(expected, keyframes);
+    }
+  }
+
+  @Test
+  void shouldKeepTheHeldKeyframeWhenThePoolReusesOutput() {
+    try (final ForkJoinPool pool = new ForkJoinPool(1)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 1, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[ROOT_SIZE * ROOT_SIZE * 3];
+      final byte[] keyframe = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, 0);
+      final byte[] keyReconstruction = Mcv2Decoder.decode(keyframe, null, 0);
+      for (int id = 1; id <= PREDICTED_FRAME_COUNT * 2; id++) {
+        Arrays.fill(source, (byte) (id * PREDICTION_COLOR_STEP));
+        encoder.encode(source, ROOT_SIZE, ROOT_SIZE, id);
+      }
+
+      for (int offset = 1; offset <= PREDICTED_FRAME_COUNT; offset++) {
+        final int frameId = PREDICTED_FRAME_COUNT * 2 + offset;
+        final byte[] predicted = encoder.encode(source, ROOT_SIZE, ROOT_SIZE, frameId);
+        final Mcv2Decoder.Frame frame = Mcv2Decoder.parse(predicted);
+        final boolean keyframeKind = frame.isKeyframe();
+        assertFalse(keyframeKind);
+
+        final long referenceId = frame.getReferenceId();
+        assertEquals(0, referenceId);
+
+        final byte[] expected = encoder.getReference().orElseThrow();
+        final byte[] decoded = Mcv2Decoder.decode(frame, keyReconstruction, 0);
+        assertArrayEquals(expected, decoded);
+      }
+    }
   }
 
   @Test
@@ -149,7 +345,7 @@ final class Mcv2Test {
   }
 
   @Test
-  void shouldRetryAndFallBackFromTheSameReference() {
+  void shouldRetryAndFallBackToAKeyframeWhenPredictionExceedsTheLimit() {
     try (final ForkJoinPool pool = new ForkJoinPool(2)) {
       final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 2, Mcv2.Verification.VERIFIED);
       final byte[] source = new byte[63 * 65 * 3];
@@ -171,10 +367,14 @@ final class Mcv2Test {
       final byte[] referenceAfterFallback = encoder.getReference().orElseThrow();
       assertArrayEquals(reference, referenceAfterFallback);
 
-      final long referenceId = Mcv2Decoder.parse(second).getReferenceId();
-      assertEquals(0, referenceId);
+      final Mcv2Decoder.Frame fallback = Mcv2Decoder.parse(second);
+      final boolean keyframe = fallback.isKeyframe();
+      assertTrue(keyframe);
 
-      final byte[] decoded = Mcv2Decoder.decode(second, reference, 0);
+      final long referenceId = fallback.getReferenceId();
+      assertEquals(1, referenceId);
+
+      final byte[] decoded = Mcv2Decoder.decode(second, null, 0);
       assertArrayEquals(reference, decoded);
     }
   }
@@ -306,7 +506,7 @@ final class Mcv2Test {
       assertFalse(keyframe);
 
       final long referenceId = next.getReferenceId();
-      assertEquals(2, referenceId);
+      assertEquals(0, referenceId);
 
       final double expectedLambda = 30 * Math.pow(10 / 4.6, 0.79);
       final double lambdaAfterSwitch = encoder.getStatistics().orElseThrow().getLambda();

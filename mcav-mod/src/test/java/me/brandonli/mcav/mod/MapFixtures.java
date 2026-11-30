@@ -32,11 +32,17 @@ final class MapFixtures {
 
   private static final int FIRST_SYMBOL_COLOR = 4;
 
+  private static final int TYPE_BIT = 48;
+  private static final int TYPE_BIT_COUNT = 16;
+
   private static final int STREAM_BIT = 64;
   private static final int STREAM_BIT_COUNT = 32;
 
   private static final int NUMBER_BIT = 128;
   private static final int NUMBER_BIT_COUNT = 16;
+
+  static final int KEYFRAME_TYPE = 1;
+  static final int P_FRAME_TYPE = 0;
 
   private static final int ANCHOR_SYMBOLS = 16;
 
@@ -62,12 +68,17 @@ final class MapFixtures {
 
   // the prefix, the stream id, the number, and filler
   static int[] pageSymbols(final long stream, final int number) {
+    return pageSymbols(stream, number, KEYFRAME_TYPE);
+  }
+
+  static int[] pageSymbols(final long stream, final int number, final int type) {
     final int[] symbols = new int[Mcv2Maps.COLORS];
     for (int index = 0; index < symbols.length; index++) {
       symbols[index] = (index * 7 + 3) & SYMBOL_MASK;
     }
 
     System.arraycopy(PAGE_PREFIX, 0, symbols, 0, PAGE_PREFIX.length);
+    writeBits(symbols, TYPE_BIT, TYPE_BIT_COUNT, type);
     writeBits(symbols, STREAM_BIT, STREAM_BIT_COUNT, stream);
     writeBits(symbols, NUMBER_BIT, NUMBER_BIT_COUNT, number);
     return symbols;

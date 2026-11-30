@@ -7,48 +7,48 @@
    "stream": "conformance/gameplay-default.mcs",
    "frame": 0,
    "pages": [
-    "431e7fd9eb2366d568f0b64f3bea304e2bc6aaf15caff14e8af730a9e7be9bd3"
+    "d4e89dc5be3ee9351db24a36168172a26512883ce8eb76f3b784a4018880913c"
    ],
    "lengths": [
-    11314
+    11134
    ],
-   "wire": 11410,
+   "wire": 11154,
    "wire_full": 16402
   },
   {
    "stream": "conformance/gameplay-default.mcs",
    "frame": 1,
    "pages": [
-    "01396e81386716b3da3e19560fbdcb3cc325076e97570d79b990da52dcc8d06f"
+    "938582963aa6da955e9d2e4b5137e94ae9a9c07c5acd074d003c33aef6a47593"
    ],
    "lengths": [
-    8906
+    8440
    ],
-   "wire": 8978,
+   "wire": 8466,
    "wire_full": 16402
   },
   {
    "stream": "conformance/gameplay-default.mcs",
    "frame": 2,
    "pages": [
-    "f9ef397bbd79cc9cbc24e867828185c4fd7b151c3d5611b2608f1f4742887bd8"
+    "cdc89b2c2a3b92346ace2915c0ff3721687a936384caa9042904248cda5565ff"
    ],
    "lengths": [
-    6306
+    5868
    ],
-   "wire": 6418,
+   "wire": 5906,
    "wire_full": 16402
   },
   {
    "stream": "conformance/gameplay-default.mcs",
    "frame": 3,
    "pages": [
-    "8a7eec300fb2c0d712d7c0c7c4ca0eeb312c837b08dee42b57fe2e79652af7b9"
+    "d9cc96176efa7978b3f6c4de0ed56e03c59cb16f9c69ed85023b19dd87d227ba"
    ],
    "lengths": [
-    6399
+    5975
    ],
-   "wire": 6418,
+   "wire": 6034,
    "wire_full": 16402
   },
   {
