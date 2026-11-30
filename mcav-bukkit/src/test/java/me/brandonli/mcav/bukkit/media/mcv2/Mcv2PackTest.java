@@ -93,6 +93,7 @@ final class Mcv2PackTest {
   private static final String WIDTH_KEY = "width";
   private static final String HEIGHT_KEY = "height";
   private static final String PASSES_KEY = "passes";
+  private static final String SCREENS_KEY = "screens";
   private static final String FRAGMENT_SHADER_KEY = "fragment_shader";
   private static final String SCREEN_SHADER_ID = "mcav:post/s0/mcv2_screen";
 
@@ -153,9 +154,9 @@ final class Mcv2PackTest {
       assertTrue(written, name);
     }
 
-    // six shared files, the screen's ten passes and its include, the chain, the shared includes, the manifest and the metadata
+    // six shared files, the screen's ten passes, four key-bank sources, include and key include, chain, shared includes, manifest, metadata
     final int entryCount = entries.size();
-    assertEquals(22, entryCount);
+    assertEquals(27, entryCount);
 
     final JsonObject metadata = JsonParser.parseString(entries.get(PACK_METADATA_ENTRY)).getAsJsonObject().getAsJsonObject(PACK_KEY);
     final int packFormat = metadata.get("pack_format").getAsInt();
@@ -240,7 +241,16 @@ final class Mcv2PackTest {
     assertTrue(persistent);
 
     final boolean hasAKeyTarget = targets.has("mcav:mcv2_key_0");
-    assertFalse(hasAKeyTarget);
+    assertTrue(hasAKeyTarget);
+
+    final int keyWidth = targets.getAsJsonObject("mcav:mcv2_key_0").get(WIDTH_KEY).getAsInt();
+    assertEquals(VIDEO_WIDTH, keyWidth);
+
+    final int keyHeight = targets.getAsJsonObject("mcav:mcv2_key_0").get(HEIGHT_KEY).getAsInt();
+    assertEquals(VIDEO_HEIGHT, keyHeight);
+
+    final boolean keyPersistent = targets.getAsJsonObject("mcav:mcv2_key_0").get("persistent").getAsBoolean();
+    assertTrue(keyPersistent);
 
     final boolean hasANextKeyTarget = targets.has("mcav:mcv2_key_next_0");
     assertFalse(hasANextKeyTarget);
@@ -269,18 +279,18 @@ final class Mcv2PackTest {
     final boolean hasTheScreenAndSwapTargets = targets.has("mcav:mcv2_screen") && targets.has("swap");
     assertTrue(hasTheScreenAndSwapTargets);
 
-    // ten passes decode, two draw, six are the outline's
+    // nineteen passes decode, two draw, six are the outline's
     final JsonArray passes = parsed.getAsJsonArray(PASSES_KEY);
     final int passCount = passes.size();
-    assertEquals(18, passCount);
+    assertEquals(27, passCount);
 
     final String firstDecodeShader = passes.get(0).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
-    assertEquals("mcav:post/s0/mcv2_bytes", firstDecodeShader);
+    assertEquals("mcav:post/s0/key/mcv2_bytes", firstDecodeShader);
 
-    final String screenShader = passes.get(10).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
+    final String screenShader = passes.get(19).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
     assertEquals(SCREEN_SHADER_ID, screenShader);
 
-    final String outlineShader = passes.get(12).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
+    final String outlineShader = passes.get(21).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
     assertEquals("mcav:post/mcv2_outline", outlineShader);
 
     final String licenseHeader = Files.readString(Path.of(LICENSE_HEADER_PATH), StandardCharsets.UTF_8);
@@ -317,9 +327,9 @@ final class Mcv2PackTest {
     final int manifestSize = manifest.size();
     assertEquals(4, manifestSize);
 
-    final JsonObject described = manifest.getAsJsonArray("screens").get(0).getAsJsonObject();
+    final JsonObject described = manifest.getAsJsonArray(SCREENS_KEY).get(0).getAsJsonObject();
     final int describedSize = described.size();
-    assertEquals(4, describedSize, "the encoder's profile is not the pack's business");
+    assertEquals(5, describedSize, "the encoder's profile is not the pack's business");
 
     final int videoWidth = described.get("video_width").getAsInt();
     assertEquals(VIDEO_WIDTH, videoWidth);
@@ -353,7 +363,7 @@ final class Mcv2PackTest {
     Mcv2Pack.write(List.of(small, large), Mcv2Pack.DebugView.HIDDEN, zip);
     final Map<String, String> entries = this.read(zip);
     final int entryCount = entries.size();
-    assertEquals(33, entryCount);
+    assertEquals(43, entryCount);
 
     final String configurationShader = entries.get(CONFIGURATION_ENTRY);
     final boolean declaresTwoScreens = configurationShader.contains("const int MCV2_SCREENS = 2;");
@@ -394,19 +404,53 @@ final class Mcv2PackTest {
     // each screen decodes before any draws, so no strip is covered before its pages were read
     final JsonArray passes = chain.getAsJsonArray(PASSES_KEY);
     final int passCount = passes.size();
-    assertEquals(30, passCount);
+    assertEquals(48, passCount);
 
-    final String secondDecodeShader = passes.get(10).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
-    assertEquals("mcav:post/s1/mcv2_bytes", secondDecodeShader);
+    final String secondDecodeShader = passes.get(19).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
+    assertEquals("mcav:post/s1/key/mcv2_bytes", secondDecodeShader);
 
-    final String firstScreenShader = passes.get(20).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
+    final String firstScreenShader = passes.get(38).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
     assertEquals(SCREEN_SHADER_ID, firstScreenShader);
 
-    final String secondScreenShader = passes.get(22).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
+    final String secondScreenShader = passes.get(40).getAsJsonObject().get(FRAGMENT_SHADER_KEY).getAsString();
     assertEquals("mcav:post/s1/mcv2_screen", secondScreenShader);
 
     final String description = this.describe(entries);
     assertEquals("mcav MCV2 decoder, 2 screens: 320x180, 640x360", description);
+  }
+
+  @Test
+  void shouldWriteTheKeySlotsOfEachScreen() throws IOException {
+    final Mcv2Configuration small = Mcv2ConfigurationTest.complete()
+      .video(VIDEO_WIDTH, VIDEO_HEIGHT)
+      .pageSlots(3)
+      .streamId(STREAM_ID)
+      .build();
+    final Mcv2Configuration large = Mcv2ConfigurationTest.complete().video(4096, 4096).pageSlots(8).streamId(3).build();
+    final Path zip = this.directory.resolve(SCREENS_FILE_NAME);
+    Mcv2Pack.write(List.of(small, large), Mcv2Pack.DebugView.HIDDEN, zip);
+    final Map<String, String> entries = this.read(zip);
+    final String first = entries.get(FIRST_SCREEN_ENTRY);
+    final boolean declaresTheFirstScreenKeySlots = first.contains("const int MCV2_KEY_SLOTS = 2;");
+    assertTrue(declaresTheFirstScreenKeySlots, first);
+
+    final String second = entries.get(SECOND_SCREEN_ENTRY);
+    final boolean declaresTheSecondScreenKeySlots = second.contains("const int MCV2_KEY_SLOTS = 7;");
+    assertTrue(declaresTheSecondScreenKeySlots, second);
+
+    final String configurationShader = entries.get(CONFIGURATION_ENTRY);
+    final boolean declaresTheScreenKeySlots = configurationShader.contains("const int MCV2_SCREEN_KEY_SLOTS[2] = int[2](2, 7);");
+    assertTrue(declaresTheScreenKeySlots, configurationShader);
+
+    final JsonObject manifest = JsonParser.parseString(entries.get(MANIFEST_ENTRY)).getAsJsonObject();
+    final JsonArray screens = manifest.getAsJsonArray(SCREENS_KEY);
+    final JsonObject firstScreen = screens.get(0).getAsJsonObject();
+    final int firstKeySlots = firstScreen.get("key_slots").getAsInt();
+    assertEquals(2, firstKeySlots);
+
+    final JsonObject secondScreen = screens.get(1).getAsJsonObject();
+    final int secondKeySlots = secondScreen.get("key_slots").getAsInt();
+    assertEquals(7, secondKeySlots);
   }
 
   private String describe(final Map<String, String> entries) {

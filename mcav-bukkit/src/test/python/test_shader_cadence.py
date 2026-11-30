@@ -50,8 +50,13 @@ P_FRAME_ORDINALS: range = range(1, 8)
 
 SLOTS: int = 8
 MERGED_STREAM: list[bytes] = [
-    mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, frame_id, max(frame_id - 1, 1), {}) for frame_id in range(1, 7)
+    mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, frame_id, 1, {}) for frame_id in range(1, 7)
 ]
+KEY_RELATIVE_STREAM: list[bytes] = [
+    mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, frame_id, 1, {}) for frame_id in range(1, 10)
+]
+THIRD_KEYFRAME: bytes = mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 3, 3, {})
+
 AFTER_UNSEEN_FRAME: int = 4
 RENDER_AFTER_UNSEEN: int = 3
 
@@ -95,7 +100,9 @@ class ShaderCadenceTest(unittest.TestCase):
             check.check_frame(index, frame)
 
         rendered: list[bytes] = chain.rendered[RENDER_AFTER_UNSEEN]
-        expected: list[bytes] = mcv2_tools.make_pages(MERGED_STREAM[AFTER_UNSEEN_FRAME], mcv2_tools.SHADER_CHECK_STREAM_ID)
+        expected: list[bytes] = mcv2_tools.make_pages(MERGED_STREAM[0], mcv2_tools.SHADER_CHECK_STREAM_ID) + mcv2_tools.make_pages(
+            MERGED_STREAM[AFTER_UNSEEN_FRAME], mcv2_tools.SHADER_CHECK_STREAM_ID
+        )
         self.assertEqual(expected, rendered)
         self.assertEqual(5, check.renders)
         self.assertEqual(1, check.unseen)
@@ -111,16 +118,23 @@ class ShaderCadenceTest(unittest.TestCase):
         self.assertEqual(3, check.decoded)
 
     def test_should_expect_the_chain_to_skip_a_p_frame_whose_reference_was_dropped(self) -> None:
-        chain: FakeChain = FakeChain([True, False])
+        frames: list[bytes] = [
+            mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 1, 1, {}),
+            mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 2, 1, {}),
+            mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 3, 3, {}),
+            mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 4, 3, {}),
+        ]
+        chain: FakeChain = FakeChain([True, True, False])
         arguments: argparse.Namespace = argparse.Namespace(
-            drop=2, slots=SLOTS, split_uploads=False, renders_per_frame=1, merge_uploads=0, unseen_frames=1
+            drop=3, slots=SLOTS, split_uploads=False, renders_per_frame=1, merge_uploads=0, unseen_frames=1
         )
         check: mcv2_tools.ShaderStreamCheck = mcv2_tools.ShaderStreamCheck(None, arguments)
         check.chain = chain
-        for index, frame in enumerate(MERGED_STREAM[:3]):
+        for index, frame in enumerate(frames):
             check.check_frame(index, frame)
 
-        self.assertEqual(2, check.renders)
+        self.assertEqual(3, check.renders)
+        self.assertEqual(2, check.decoded)
         self.assertEqual(1, check.skipped)
         self.assertEqual(0, check.wrong)
 
@@ -153,6 +167,112 @@ class ShaderCadenceTest(unittest.TestCase):
 
         self.assertEqual(2, check.renders)
         self.assertEqual(0, check.wrong)
+
+    def test_should_expect_every_render_of_a_client_that_renders_every_third_send_to_decode(self) -> None:
+        check: mcv2_tools.ShaderStreamCheck = self.create_merging_check(FakeChain([True] * 5))
+        check.arguments.unseen_frames = TWO_UNSEEN
+        self.send_frames(check, KEY_RELATIVE_STREAM)
+
+        result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+        self.assertEqual((5, 0, 0, 1, 9, 5), result)
+
+    def test_should_expect_a_first_render_to_decode_an_unseen_keyframe_and_then_the_p_frame_after_it(self) -> None:
+        check: mcv2_tools.ShaderStreamCheck = self.create_stream_check(FakeChain([True]), SLOTS)
+        for frame in KEY_RELATIVE_STREAM[:2]:
+            pages: list[bytes] = mcv2_tools.make_pages(frame, mcv2_tools.SHADER_CHECK_STREAM_ID)
+            check.see_unseen(frame, pages)
+
+        check.check_frame(2, KEY_RELATIVE_STREAM[2])
+
+        result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+        self.assertEqual((1, 0, 0, 1, 3, 1), result)
+
+    def test_should_expect_a_duplicate_render_to_keep_the_p_frame_and_not_roll_back_to_the_keyframe(self) -> None:
+        cases: tuple[tuple[bool, list[bool], tuple[int, int, int, int | None, int | None, int]], ...] = (
+            (False, [True, False, True, False, True, False], (3, 3, 0, 1, 3, 6)),
+            (True, [True, False, True, True, True, False], (3, 2, 1, 1, 3, 6)),
+        )
+        for duplicate_decoded, decisions, expected in cases:
+            with self.subTest(duplicate_decoded=duplicate_decoded):
+                check: mcv2_tools.ShaderStreamCheck = self.create_stream_check(FakeChain(decisions), SLOTS)
+                check.arguments.renders_per_frame = 2
+                self.send_frames(check, KEY_RELATIVE_STREAM[:3])
+
+                result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+                self.assertEqual(expected, result)
+
+    def test_should_expect_the_p_frames_of_a_new_keyframe_after_an_unseen_p_frame(self) -> None:
+        check: mcv2_tools.ShaderStreamCheck = self.create_stream_check(FakeChain([True, True, True, True, False]), SLOTS)
+        frames: list[bytes] = [KEY_RELATIVE_STREAM[0], KEY_RELATIVE_STREAM[1], THIRD_KEYFRAME]
+        self.send_frames(check, frames)
+
+        unseen_frame: bytes = mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 4, 3, {})
+        pages: list[bytes] = mcv2_tools.make_pages(unseen_frame, mcv2_tools.SHADER_CHECK_STREAM_ID)
+        check.see_unseen(unseen_frame, pages)
+
+        current_keyframe_p_frame: bytes = mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 5, 3, {})
+        previous_keyframe_p_frame: bytes = KEY_RELATIVE_STREAM[5]
+        check.check_frame(4, current_keyframe_p_frame)
+        check.check_frame(5, previous_keyframe_p_frame)
+
+        result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+        self.assertEqual((4, 1, 0, 3, 5, 5), result)
+
+    def test_should_expect_the_chain_to_skip_a_frame_over_its_bank(self) -> None:
+        check: mcv2_tools.ShaderStreamCheck = self.create_stream_check(FakeChain([True, False, True, False]), 3)
+        fourth_keyframe: bytes = mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 4, 4, {})
+        frames: list[bytes] = [KEY_RELATIVE_STREAM[0], KEY_RELATIVE_STREAM[1], THIRD_KEYFRAME, fourth_keyframe]
+        page_counts: tuple[int, ...] = (1, 2, 2, 3)
+        for index, (frame, page_count) in enumerate(zip(frames, page_counts)):
+            pages: list[bytes] = mcv2_tools.make_pages(frame, mcv2_tools.SHADER_CHECK_STREAM_ID)
+            with patch.object(mcv2_tools, "make_pages", return_value=pages * page_count):
+                check.check_frame(index, frame)
+
+        result: tuple[int, int, int, int | None, int | None, int] = self.stream_check_result(check)
+        self.assertEqual((2, 2, 0, 3, 3, 4), result)
+
+    def test_should_place_the_p_bank_after_the_key_bank_in_the_strip_of_an_854_by_480_window(self) -> None:
+        key_slots: int = 4
+        window_width: int = 854
+        window_height: int = 480
+        first_slot: int = 0
+        key_page: bytes = self.create_numbered_page(KEY_RELATIVE_STREAM[0], 3)
+        p_page: bytes = self.create_numbered_page(KEY_RELATIVE_STREAM[1], 3)
+        p_slot: int = mcv2_tools.shader_check_slot(p_page, first_slot, key_slots)
+        self.assertEqual(7, p_slot)
+
+        key_slot: int = mcv2_tools.shader_check_slot(key_page, first_slot, key_slots)
+        self.assertEqual(3, key_slot)
+
+        key_first_row: int = mcv2_tools.shader_check_slot_row(key_slot, window_width)
+        self.assertEqual(15, key_first_row)
+
+        p_first_row: int = mcv2_tools.shader_check_slot_row(p_slot, window_width)
+        next_slot_first_row: int = mcv2_tools.shader_check_slot_row(p_slot + 1, window_width)
+        p_rows: list[int] = list(range(p_first_row, next_slot_first_row))
+        self.assertEqual([35, 36, 37, 38, 39], p_rows)
+
+        single_screen_rows: int = mcv2_tools.shader_check_strip_rows(SLOTS, 1, window_width)
+        self.assertEqual(41, single_screen_rows)
+        self.assertLess(single_screen_rows, window_height)
+
+        screens: int = 8
+        total_slots: int = SLOTS * screens
+        multiple_screen_rows: int = mcv2_tools.shader_check_strip_rows(total_slots, screens, window_width)
+        self.assertEqual(328, multiple_screen_rows)
+        self.assertLess(multiple_screen_rows, window_height)
+
+    def test_should_split_the_slots_like_the_java_configuration(self) -> None:
+        cases: tuple[tuple[int, int, int], ...] = (
+            (1, 320, 180),
+            (3, 320, 180),
+            (8, 640, 360),
+            (8, 3328, 3328),
+            (8, 4096, 4096),
+            (4, 4096, 4096),
+        )
+        key_slots: list[int] = [mcv2_tools.shader_check_key_slots(slots, width, height) for slots, width, height in cases]
+        self.assertEqual([1, 2, 4, 5, 7, 4], key_slots)
 
     def test_should_draw_the_middle_of_the_picture_in_the_middle_of_the_window(self) -> None:
         positions: tuple[numpy.ndarray, ...]
@@ -213,6 +333,28 @@ class ShaderCadenceTest(unittest.TestCase):
         for options in ((), ("--merge-uploads", "2")):
             with self.subTest(options=options), self.assertRaises(ShaderCheckStarted):
                 self.start_check(*options)
+
+    def stream_check_result(self, check: mcv2_tools.ShaderStreamCheck) -> tuple[int, int, int, int | None, int | None, int]:
+        return (check.decoded, check.skipped, check.wrong, check.key_id, check.last_id, check.renders)
+
+    def send_frames(self, check: mcv2_tools.ShaderStreamCheck, frames: list[bytes]) -> None:
+        for index, frame in enumerate(frames):
+            check.check_frame(index, frame)
+
+    def create_numbered_page(self, frame: bytes, page_number: int) -> bytes:
+        first_page: bytes = mcv2_tools.make_pages(frame, mcv2_tools.SHADER_CHECK_STREAM_ID)[0]
+        page: bytearray = bytearray(first_page)
+        for bit in range(mcv2_tools.SHADER_CHECK_PAGE_NUMBER_BITS):
+            symbol_bit: int = mcv2_tools.SHADER_CHECK_PAGE_NUMBER_FIRST_BIT + bit
+            symbol_index: int = symbol_bit // mcv2_tools.SYMBOL_BITS
+            symbol_offset: int = symbol_bit % mcv2_tools.SYMBOL_BITS
+            symbol_mask: int = 1 << symbol_offset
+            page_number_bit: int = page_number >> bit & 1
+            cleared_symbol: int = page[symbol_index] & ~symbol_mask
+            symbol_value: int = cleared_symbol | (page_number_bit << symbol_offset)
+            page[symbol_index] = symbol_value
+
+        return bytes(page)
 
     def start_check(self, *options: str) -> None:
         arguments: list[str] = [PROGRAM, "shader_check", "stream.mcs", *options]

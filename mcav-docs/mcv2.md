@@ -642,11 +642,11 @@ how big each is). The server writes page `n` of a keyframe into the top rows of 
 128), one map packet per page, and sends all of a frame's pages in one bundle so they arrive together. The bundle goes
 straight to each viewer's connection, not through the server's tick: Paper holds the map packets a plugin sends from
 another thread until the server's next tick, 20 times a second, and at 30 frames a second two frames would often reach a
-client together. The client draws only the second, can't decode it without the first, and keeps its picture until the
-next keyframe. For the same reason the screen searches a frame only once the frame before it is verified, and sends
-every encoded frame in order, at least one period of `maximumFrameRate` apart, so a client drawing at that rate takes in
-each before the next. Minecraft's zlib then compresses each packet, and because a map byte carrying six bits uses only
-64 of its 256 values, zlib takes back a good part of the six-bit cost.
+client together. The client draws only the second, decodes it against the keyframe it holds, and never shows the first.
+For the same reason the screen searches a frame only once the frame before it is verified, and sends every encoded frame
+in order, at least one period of `maximumFrameRate` apart, so a client drawing at that rate takes in each before the
+next. Minecraft's zlib then compresses each packet, and because a map byte carrying six bits uses only 64 of its 256
+values, zlib takes back a good part of the six-bit cost.
 
 Reassembly. Pages can arrive in any order. A client keeps at most four unfinished frames; a page of a fifth evicts the
 oldest. A page must agree with the pages it already has for its frame (count, reference id, length and type), and a
@@ -668,39 +668,44 @@ and keeps every frame inside it (Part 9).
 
 ![What the resource pack's post chain does on every rendered frame](images/mcv2/decode.png)
 
-The post chain runs on every rendered frame while a page frame is in view. A frame that is incomplete, damaged or
-missing its reference is never decoded: the client keeps showing the last picture.
+The post chain runs on every rendered frame while a page frame is in view. A frame that is incomplete or damaged, or a P
+frame whose reference isn't the held keyframe, is never decoded: the client keeps the shown picture.
 
 The hook. Minecraft runs the post effect `post_effect/entity_outline.json` after drawing the world whenever a glowing
 entity is in view, and a post effect can declare render targets `"persistent": true`, which survive from one frame to
 the next. That's the whole foundation: the first gives the decoder somewhere to run every frame, the second somewhere to
-keep the previous picture. So every MCV2 screen hides page frames two blocks behind its wall: invisible item frames
-holding the page maps, glowing on a team of their own, shown only to players who loaded the pack. The last pass removes
-their outline color, so nobody ever sees the glow.
+keep the held keyframe and the shown picture. So every MCV2 screen hides page frames two blocks behind its wall:
+invisible item frames holding the page maps, glowing on a team of their own, shown only to players who loaded the pack.
+The last pass removes their outline color, so nobody ever sees the glow.
 
 The strip. The pack's `core/text.vsh` sees every map the client draws. A page map, recognized by the `MCP1` at its
-start, has its square moved to its own slot in a strip of rows at the top of the screen, and `core/text.fsh` writes its
-symbols there unchanged, four six-bit symbols into the three bytes of one screen pixel. A symbol is its color's place
-among the 64 map colors, and both shaders find it with one read of a 256-entry table that the server writes into the
-pack: the entry is chosen by the color times a multiplier the server picks so that no two map colors share an entry.
-Every other map, sign and piece of text is drawn exactly as vanilla draws it.
+start, has its square moved to its own slot in a strip of rows at the top of the screen (page `n` of a keyframe to slot
+`n` of its screen's key bank, page `n` of a P frame to slot `n` of its P bank), and `core/text.fsh` writes its symbols
+there unchanged, four six-bit symbols into the three bytes of one screen pixel. A symbol is its color's place among the
+64 map colors, and both shaders find it with one read of a 256-entry table that the server writes into the pack: the
+entry is chosen by the color times a multiplier the server picks so that no two map colors share an entry. Every other
+map, sign and piece of text is drawn exactly as vanilla draws it.
 
 The anchors. The screen's own maps carry small anchor patches in their top rows: a signature, their column and row in
 the wall, the wall's size and facing, and a checksum. The vertex shader of any visible anchor writes the wall's corner,
 its directions and the camera's projection into a row of the strip. That's how the post chain learns where the wall is.
 
-The passes. Each pass of the post chain is a fragment shader run over a small target:
+The passes. Each pass of the post chain is a fragment shader run over a small target. For every screen, passes 1 to 7
+run twice, first over the key bank and then over the P bank:
 
 1. `bytes`: reads the strip back into the frame's bytes;
 2. `crc`: recomputes every page's CRC32, in chunks of 192 bytes, one fragment per chunk;
 3. `pages`: checks every page's header and checksum;
-4. `status`: decides whether this rendered frame brings a complete, undamaged, new frame the client can decode: a
-   keyframe with a new frame id, or a newer P frame whose reference is the picture it holds;
+4. `status`: decides whether this rendered frame brings a complete, undamaged, new frame the client can decode: in the
+   key bank a keyframe other than the held one, in the P bank a P frame newer than the shown picture whose reference is
+   the held keyframe;
 5. `resolve`: one fragment per 8x8 cell of the picture finds the cell's leaf with the index (leaves are at least 8x8 and
    line up with the cells, so all 64 pixels of a cell share the answer);
-6. `decode`: one fragment per pixel draws the pixel from its leaf: SKIP and MOTION go straight to the held picture,
-   every other leaf reads only its own record;
-7. `copy` and `state`: keep the new picture and its frame id in persistent targets, for the next frame to predict from;
+6. `decode`: one fragment per pixel draws the pixel from its leaf: SKIP and MOTION go straight to the held keyframe,
+   every other leaf reads only its own record; when no P frame decodes, the P bank's run shows the keyframe the key
+   bank's run just decoded, if any, and otherwise keeps the shown picture;
+7. `copy` and `state`: keep the pictures and their frame ids in persistent targets: the key bank's run keeps the held
+   keyframe, for the P frames after it to predict from, and the P bank's run keeps the shown picture;
 8. `view` and `screen`: work out where the wall is on the screen, and draw the picture over it, pixel by pixel, behind
    anything that stands in front of the wall;
 9. `outline`: remove the page frames' glow.
@@ -731,8 +736,9 @@ once, each in a slot of its own video size, so screens of sizes the pack already
 reloading. It is optional: offered with `required: false`, and a player who declines keeps seeing the dithered maps of
 the same wall. Minecraft 26.3 compiles every shader through SPIR-V and back into GLSL 330, and the pack is written for
 that path; it replaces vanilla's `core/text.vsh`, `core/text.fsh` and `post_effect/entity_outline.json` with copies that
-are vanilla's plus the decoder. A viewer's link opens only after their pack loads and they track every valid page and
-wall frame. MCAV resolves wall frames when it builds your screen; a rebuilt wall needs a rebuilt screen.
+are vanilla's plus the decoder, and its `core/text.vsh` routes a keyframe's pages to the key bank and a P frame's pages
+to the P bank. A viewer's link opens only after their pack loads and they track every valid page and wall frame. MCAV
+resolves wall frames when it builds your screen; a rebuilt wall needs a rebuilt screen.
 
 A new viewer's first picture comes at most one tick and one keyframe after the later of two moments: 120 ticks
 (6 seconds) after their pack loads, and 11 ticks after they begin tracking the last of your screen's frames. The
@@ -741,18 +747,19 @@ initial map snapshot precedes the anchors. If your world sets that interval abov
 overwrite the anchors. The pack delay gives the viewer's client time to draw after loading; the server receives no
 acknowledgment that it draws or decodes a frame.
 
-One held picture. The pack keeps exactly one picture per screen: the last frame it decoded. A client that misses a frame
-(it draws fewer frames a second than the video has, takes in two frames' maps before it draws one, looks away, or
-reloads its resources) can't decode the P frames after it, and keeps the last picture until it draws a frame while a
-keyframe is the newest frame of the screen. A client that draws at least as many frames a second as the video has gets
-the next keyframe at most four seconds and one frame later, at any frame rate: the screen asks for a keyframe once its
-last keyframe is four seconds old. A slower client gets only the keyframes that one of its frames happens to fall on:
-at 30 frames a second each keyframe is the newest frame for a thirtieth of a second, so a client drawing a frame every
-two seconds keeps one picture for minutes on average. A still image from `/mcav image` is sent twice a second, every
-eighth time as a keyframe, so a client that missed one, for example while it compiled the pack's shaders as it first
-drew the screen, gets the next within four seconds. A screen whose frames stop, such as a paused video or a page that
-does not change, sends its last picture once more as a keyframe after about three seconds without a frame, and again
-whenever a viewer's link opens, so the newest frame stays one every client can decode.
+Two held pictures. The pack keeps two pictures per screen: the shown picture is the last frame it decoded, and the held
+keyframe is the last keyframe it decoded, the one the P frames after it predict from. A client that misses a frame (it
+draws fewer frames a second than the video has, takes in two frames' maps before it draws one, looks away, or reloads
+its resources) still decodes the P frames after it, because each of them predicts from the held keyframe, not from the
+frame before it. A keyframe's pages stay in the key bank until the next keyframe replaces them, so a client that holds
+no keyframe or an older one decodes that keyframe first and then the newest P frame, in the same rendered frame. A
+rendered frame that brings no new frame decodes nothing: it keeps the shown picture and never falls back to the held
+keyframe. So whenever a client draws, it shows the newest frame it has taken in, however few frames a second it draws. A
+still image from `/mcav image` is sent twice a second, every eighth time as a keyframe, and a client that missed it, for
+example while it compiled the pack's shaders as it first drew the screen, shows it on the next frame it draws. A screen
+whose frames stop, such as a paused video or a page that does not change, sends its last picture once more as a keyframe
+after about three seconds without a frame, and again whenever a viewer's link opens, so the newest frame stays one every
+client can decode.
 
 ## Part 9: The encoder
 
@@ -1599,10 +1606,9 @@ decoder the class `Mcv2Decoder`, both in `me.brandonli.mcav.bukkit.media.mcv2`, 
   854x480 window with one screen of eight slots, 25 at 1080p), and the chain covers them with the scene row just below,
   so a detailed sky or ceiling smears there; every screen's picture shows over those rows as anywhere else. A window
   lower than the strip shows no MCV2 picture and leaves the view as it is.
-- Missed frames. A client that draws fewer frames than the video has, or takes in two frames before it draws one, misses
-  frames, and a missed frame is repaired only by a keyframe the client draws while it is the newest frame. Keyframes
-  come at most four seconds and one frame apart, but a slow client draws on few of them: one that draws a frame every
-  two seconds keeps a picture for minutes on average.
+- Missed frames. A client that draws fewer frames than the video has, or takes in two frames before it draws one, never
+  shows the frames it misses. Every P frame predicts from the held keyframe, not from the frame before it, so whenever
+  the client draws, it shows the newest frame it took in.
 - Keyframe-only video. In my tests, screens created by `/mcav video map` drew only their keyframes: after a player
   rejoined, the screen showed that player no picture at all; a looping video's picture stayed at the loop's first
   frames; and a playing video's picture changed only at keyframes, about every four seconds. A screen created by

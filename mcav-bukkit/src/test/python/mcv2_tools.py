@@ -43,15 +43,18 @@ from mcv2_reference import (
     BIT_ORDER,
     CHANNELS,
     COLORS_BYTES,
+    DIRECTORY_GROUPS,
     FRAME_ID_OFFSET,
     GRID_BYTES,
     HEADER_BYTES,
     ID_HALF_RANGE,
     ID_MASK,
+    KEYFRAME,
     LEAF_SIZES,
     LEVEL_COUNTS,
     MAGIC,
     MAP_SIDE,
+    MASK_BITS,
     MAXIMUM_CHANNEL,
     MAXIMUM_DIMENSION,
     MINIMUM_DIMENSION,
@@ -75,6 +78,7 @@ from mcv2_reference import (
     VERSION_OFFSET,
     VERTICAL_STRIPES,
     WALK_CURSOR_BITS,
+    WALK_STRIDE,
     WIDTH_OFFSET,
     WORD_BYTES,
     Decoder,
@@ -322,6 +326,14 @@ RESOURCE_PATH_SEPARATOR: str = "/"
 SCREENQUAD_PROGRAM: str = "minecraft:core/screenquad"
 BLIT_SHADER: str = "minecraft:post/blit"
 MCAV_SHADER_PREFIX: str = "mcav:post/"
+KEY_SHADER_PREFIX: str = "key/"
+
+SCREEN_INCLUDE: str = "mcav:mcv2_screen.glsl"
+KEY_SCREEN_INCLUDE: str = "mcav:mcv2_screen_key.glsl"
+CONFIGURATION_INCLUDE: str = "mcav:mcv2_config.glsl"
+
+PREDICTED_BANK_DECLARATION: str = "const bool MCV2_KEY_BANK = false;"
+KEY_BANK_DECLARATION: str = "const bool MCV2_KEY_BANK = true;"
 
 TARGETS_KEY: str = "targets"
 PASSES_KEY: str = "passes"
@@ -459,6 +471,14 @@ SHADER_CHECK_CRC_TEXELS: int = 64
 
 SHADER_CHECK_PAGE_NUMBER_FIRST_BIT: int = 128
 SHADER_CHECK_PAGE_NUMBER_BITS: int = 16
+
+SHADER_CHECK_PAGE_TYPE_FIRST_BIT: int = 48
+SHADER_CHECK_PAGE_TYPE_BITS: int = 16
+
+SHADER_CHECK_BANKS: int = 2
+
+DESCRIPTOR_BYTES: int = 1
+TRIVIAL_ROOT_BYTES: int = DESCRIPTOR_BYTES + SOLID_BYTES
 
 VERSION_2_FLAGS_OFFSET: int = 6
 
@@ -2213,7 +2233,7 @@ def shader_check_main() -> None:
             "--renders-per-frame and --split-uploads run the chain at the game's cadence; with --text-shaders every "
             "render also checks the wall that the screen pass draws. --merge-uploads leaves P frames unseen, as a client that "
             "takes in two frames' maps before one render; the model still expects the frames after them to decode. "
-            "Frames with more pages than slots cannot be "
+            "Frames with more pages than their bank cannot be "
             "decoded, as Mcv2Channel.send refuses them. Exit 1 on a failed check; 2 on invalid options."
         ),
     )
@@ -2302,6 +2322,7 @@ class ShaderStreamCheck:
         self.text: TextShaderPass | None = None
         self.wall: tuple[tuple[numpy.ndarray, ...], tuple[numpy.ndarray, ...]] | None = None
         self.held: dict[int, bytes] = {}
+        self.bank_frames: dict[int, tuple[bytes, list[bytes]]] = {}
         self.last_id: int | None = None
         self.shown: numpy.ndarray | None = None
         self.decoded: int = 0
@@ -2314,6 +2335,8 @@ class ShaderStreamCheck:
         self.walls_differ: int = 0
         self.predicted: int = 0
         self.unseen: int = 0
+        self.key: numpy.ndarray | None = None
+        self.key_id: int | None = None
 
     def check_frame(self, index: int, frame: bytes) -> None:
         width: int
@@ -2322,7 +2345,7 @@ class ShaderStreamCheck:
         frame_id: int
         reference_id: int
         frame_id, reference_id = struct.unpack_from(FRAME_IDS_FORMAT, frame, FRAME_ID_OFFSET)
-        keyframe: Any = frame_id == reference_id
+        keyframe: bool = frame_id == reference_id
         if self.chain is None:
             self.chain = self.create_chain(width, height)
             self.text = self.create_text_pass(self.chain)
@@ -2332,44 +2355,54 @@ class ShaderStreamCheck:
             return
 
         pages: list[bytes] = make_pages(frame, SHADER_CHECK_STREAM_ID, SYMBOL_BITS)
-        # Mcv2Channel.send refuses a frame with more pages than slots, so the client never receives it.
-        delta: int | None = None if self.last_id is None else (frame_id - self.last_id) & ID_MASK
-        newer: bool = delta is None or (delta > 0 and (keyframe or delta < ID_HALF_RANGE))
-        decodable: bool | Any = (
-            newer
-            and (keyframe or reference_id == self.last_id)
-            and ((width, height) == (self.chain.width, self.chain.height))
-            and (len(pages) <= self.arguments.slots)
-        )
-        shown_pages: list[bytes] = pages[: self.arguments.slots]
+        key_slots: int = self.key_slots()
+        bank_slots: int = key_slots if keyframe else self.arguments.slots - key_slots
+        self.remember_frame(frame, pages)
+        shown_pages: list[bytes] = pages[:bank_slots]
         if not keyframe:
             self.predicted += 1
             if shader_check_is_unseen(self.predicted, self.arguments.merge_uploads, self.arguments.unseen_frames):
-                self.see_unseen(frame, shown_pages, decodable)
+                self.see_unseen(frame, pages)
                 return
 
         schedule: list[tuple[list[bytes], bool]] = shader_check_schedule(
             shown_pages, self.arguments.split_uploads, self.arguments.renders_per_frame
         )
-        for render, (upload, complete) in enumerate(schedule):
+        for render, (upload, _) in enumerate(schedule):
             label: str = f"frame {index}" if len(schedule) == 1 else f"frame {index} render {render}"
             self.upload(upload)
-            if not self.check_render(label, frame, decodable and complete):
+            if not self.check_render(label):
                 return
 
+    def key_slots(self) -> int:
+        return shader_check_key_slots(self.arguments.slots, self.chain.width, self.chain.height)
+
     # The client takes in the frame's maps but renders only after the next frame's arrive.
-    def see_unseen(self, frame: bytes, pages: list[bytes], decodable: bool) -> None:
+    def see_unseen(self, frame: bytes, pages: list[bytes]) -> None:
+        self.remember_frame(frame, pages)
         self.upload(pages)
         self.unseen += 1
-        if decodable:
-            self.take_frame(frame)
+
+    def remember_frame(self, frame: bytes, pages: list[bytes]) -> None:
+        if not pages:
+            return
+
+        key_slots: int = self.key_slots()
+        first_slot: int = shader_check_bank_first_slot(pages[0], shader_check_first_slot, key_slots)
+        self.bank_frames[first_slot] = (frame, pages)
 
     def upload(self, pages: list[bytes]) -> None:
+        key_slots: int = self.key_slots()
         for page in pages:
-            self.held[shader_check_page_number(page)] = page
+            slot: int = shader_check_slot(page, shader_check_first_slot, key_slots)
+            if shader_check_page_fits_bank(page, key_slots, self.arguments.slots):
+                self.held[slot] = page
 
-    def check_render(self, label: str, frame: bytes, should_decode: bool) -> bool:
+    def check_render(self, label: str) -> bool:
         self.draw_world(label)
+        # The model goes on as the client should, so each later frame the chain misses counts too.
+        expected: numpy.ndarray | None = self.take_banks()
+        should_decode: bool = expected is not None
         chain_decoded: bool
         picture: numpy.ndarray
         chain_decoded, picture = self.chain.render_frame()
@@ -2379,13 +2412,10 @@ class ShaderStreamCheck:
             chain_action: str = "decoded" if chain_decoded else "skipped"
             client_action: str = "can" if should_decode else "cannot"
             print(f"  {label}: the chain {chain_action} it, the client model {client_action}")
-            # The model goes on as the client should, so each later frame the chain misses counts too.
-            if should_decode:
-                self.take_frame(frame)
             return False
 
-        if chain_decoded:
-            self.check_decoded(label, frame, picture)
+        if chain_decoded and expected is not None:
+            self.check_decoded(label, picture, expected)
         else:
             self.check_skipped(label, picture)
         self.check_wall(label)
@@ -2398,9 +2428,53 @@ class ShaderStreamCheck:
         if self.text is not None:
             self.check_strip(label, self.text, pages)
 
-    def check_decoded(self, label: str, frame: bytes, picture: numpy.ndarray) -> None:
+    def take_banks(self) -> numpy.ndarray | None:
+        key_slots: int = self.key_slots()
+        key_decoded: bool = self.take_bank(shader_check_first_slot, key_slots)
+        predicted_decoded: bool = self.take_bank(shader_check_first_slot + key_slots, self.arguments.slots - key_slots)
+        return self.shown if key_decoded or predicted_decoded else None
+
+    def take_bank(self, first_slot: int, slots: int) -> bool:
+        pending: tuple[bytes, list[bytes]] | None = self.bank_frames.get(first_slot)
+        if pending is None:
+            return False
+
+        frame: bytes
+        pages: list[bytes]
+        frame, pages = pending
+        # Mcv2Channel.send refuses a frame with more pages than its bank, so the client never receives it.
+        if not pages or len(pages) > slots:
+            return False
+
+        key_slots: int = self.key_slots()
+        if any(self.held.get(shader_check_slot(page, shader_check_first_slot, key_slots)) != page for page in pages):
+            return False
+
+        width: int
+        height: int
+        width, height = struct.unpack_from(DIMENSIONS_FORMAT, frame, WIDTH_OFFSET)
+        if (width, height) != (self.chain.width, self.chain.height):
+            return False
+
+        frame_id: int
+        reference_id: int
+        frame_id, reference_id = struct.unpack_from(FRAME_IDS_FORMAT, frame, FRAME_ID_OFFSET)
+        if frame_id == reference_id:
+            accepted: bool = self.key_id is None or frame_id != self.key_id
+        else:
+            delta: int | None = None if self.last_id is None else (frame_id - self.last_id) & ID_MASK
+            newer: bool = delta is None or 0 < delta < ID_HALF_RANGE
+            accepted = self.key is not None and reference_id == self.key_id and newer
+
+        if not accepted:
+            return False
+
+        self.take_frame(frame)
+
+        return True
+
+    def check_decoded(self, label: str, picture: numpy.ndarray, expected: numpy.ndarray) -> None:
         self.decoded += 1
-        expected: numpy.ndarray = self.take_frame(frame)
         self.check_picture(label, picture, expected)
 
     def take_frame(self, frame: bytes) -> numpy.ndarray:
@@ -2408,7 +2482,10 @@ class ShaderStreamCheck:
         reference_id: int
         frame_id, reference_id = struct.unpack_from(FRAME_IDS_FORMAT, frame, FRAME_ID_OFFSET)
         keyframe: bool = frame_id == reference_id
-        expected: numpy.ndarray = decode(frame, None if keyframe else self.shown, self.last_id)
+        expected: numpy.ndarray = decode(frame, None if keyframe else self.key, self.key_id)
+        if keyframe:
+            self.key = expected
+            self.key_id = frame_id
         self.shown = expected
         self.last_id = frame_id
         return expected
@@ -2536,6 +2613,7 @@ class ShaderChain:
         self.width: int = width
         self.height: int = height
         self.slots: int = slots
+        self.key_slots: int = shader_check_key_slots(slots, width, height)
         self.includes: dict[str, str] = shader_check_generated(width, height, slots)
         self.programs: dict[tuple[Any, str], moderngl.Program] = {}
         self.framebuffers: dict[str, moderngl.Framebuffer] = {}
@@ -2575,34 +2653,29 @@ class ShaderChain:
         )
         return self.targets[target_name]
 
-    def program(self, name: Any, vertex: str = SCREENQUAD_PROGRAM) -> Any:
-        key: tuple[Any, str] = (name, vertex)
+    def program(self, name: str, vertex: str = SCREENQUAD_PROGRAM) -> Any:
+        key: tuple[str, str] = (name, vertex)
         if key not in self.programs:
-            if self.compiled is not None:
-                source: str = (self.compiled / f"{name}{FRAGMENT_SHADER_SUFFIX}").read_text()
-            else:
-                source = shader_check_desktop(
-                    shader_check_resolve(
-                        (shader_check_pack / SHADER_POST_PATH / f"{name}{FRAGMENT_SHADER_SUFFIX}").read_text(),
-                        self.includes,
-                    )
-                )
+            source: str = self.shader_source(name, FRAGMENT_SHADER_SUFFIX)
             if vertex == SCREENQUAD_PROGRAM:
                 vertex_source: str = SHADER_CHECK_VERTEX
-            elif self.compiled is not None:
-                vertex_name: str = vertex.split(RESOURCE_PATH_SEPARATOR)[-1]
-                vertex_source = (self.compiled / f"{vertex_name}{VERTEX_SHADER_SUFFIX}").read_text()
             else:
-                vertex_name = vertex.split(RESOURCE_PATH_SEPARATOR)[-1]
-                vertex_source = shader_check_desktop(
-                    shader_check_resolve(
-                        (shader_check_pack / SHADER_POST_PATH / f"{vertex_name}{VERTEX_SHADER_SUFFIX}").read_text(),
-                        self.includes,
-                    )
-                )
+                vertex_name: str = vertex.split(RESOURCE_PATH_SEPARATOR)[-1]
+                vertex_source = self.shader_source(vertex_name, VERTEX_SHADER_SUFFIX)
             self.programs[key] = self.context.program(vertex_shader=vertex_source, fragment_shader=source)
 
         return self.programs[key]
+
+    def shader_source(self, name: str, suffix: str) -> str:
+        if self.compiled is not None:
+            return (self.compiled / f"{name}{suffix}").read_text()
+
+        source_name: str = name.removeprefix(KEY_SHADER_PREFIX)
+        source: str = (shader_check_pack / SHADER_POST_PATH / f"{source_name}{suffix}").read_text()
+        if name.startswith(KEY_SHADER_PREFIX):
+            source = source.replace(SCREEN_INCLUDE, KEY_SCREEN_INCLUDE)
+
+        return shader_check_desktop(shader_check_resolve(source, self.includes))
 
     def draw(self, program: Any | str, inputs: Any | dict[Any, Any], output: Any | str) -> None:
         for unit, (sampler, texture) in enumerate(inputs.items()):
@@ -2631,10 +2704,10 @@ class ShaderChain:
                 name: str = f"{BLIT_STEP_PREFIX}{input_name}{STEP_TARGET_SEPARATOR}{output_name}"
                 steps.append((name, self.blit, inputs, step[OUTPUT_KEY]))
             elif shader.startswith(MCAV_SHADER_PREFIX):
-                program: Any = self.program(
-                    shader.split(RESOURCE_PATH_SEPARATOR)[-1], step.get("vertex_shader", SCREENQUAD_PROGRAM)
-                )
-                steps.append((shader.split(RESOURCE_PATH_SEPARATOR)[-1], program, inputs, step[OUTPUT_KEY]))
+                program_name: str = shader.split(RESOURCE_PATH_SEPARATOR)[-1]
+                program_name = f"{KEY_SHADER_PREFIX}{program_name}" if KEY_SHADER_PREFIX in shader else program_name
+                program: Any = self.program(program_name, step.get("vertex_shader", SCREENQUAD_PROGRAM))
+                steps.append((program_name, program, inputs, step[OUTPUT_KEY]))
 
         return steps
 
@@ -2647,9 +2720,13 @@ class ShaderChain:
         screen: numpy.ndarray = numpy.zeros((shader_check_screen[1], shader_check_screen[0], RGBA_CHANNELS), numpy.uint8)
         rows: int = page_rows(shader_check_screen[0])
         for page in pages:
+            if not shader_check_page_fits_bank(page, self.key_slots, self.slots):
+                continue
             symbols: numpy.ndarray = numpy.zeros(PAGE_SYMBOLS, numpy.uint32)
             symbols[: len(page)] = numpy.frombuffer(page, numpy.uint8)
-            bits: Any = numpy.bitwise_or.reduce([symbols[index::SYMBOLS_PER_PIXEL] << shift for index, shift in enumerate(SYMBOL_SHIFTS)])
+            bits: numpy.ndarray = numpy.bitwise_or.reduce(
+                [symbols[index::SYMBOLS_PER_PIXEL] << shift for index, shift in enumerate(SYMBOL_SHIFTS)]
+            )
             packed: numpy.ndarray = numpy.stack(
                 [
                     bits & MAXIMUM_CHANNEL,
@@ -2661,9 +2738,10 @@ class ShaderChain:
             ).astype(numpy.uint8)
             strip: numpy.ndarray = numpy.zeros((rows * shader_check_screen[0], RGBA_CHANNELS), numpy.uint8)
             strip[:PAGE_PIXELS] = packed
-            slot: int = shader_check_first_slot + shader_check_page_number(page)
+            slot: int = shader_check_slot(page, shader_check_first_slot, self.key_slots)
+            first_row: int = shader_check_slot_row(slot, shader_check_screen[0])
             for row in range(rows):
-                screen[shader_check_screen[1] - 1 - (slot * rows + row)] = strip[
+                screen[shader_check_screen[1] - 1 - (first_row + row)] = strip[
                     row * shader_check_screen[0] : (row + 1) * shader_check_screen[0]
                 ]
         self.main.write(screen.tobytes())
@@ -2808,49 +2886,58 @@ def shader_check_first_difference(expected: numpy.ndarray, actual: numpy.ndarray
     return (first // rows, first % rows)
 
 
-def shader_check_generated(width: Any, height: Any, slots: Any) -> dict[Any, Any]:
+def shader_check_generated(width: int, height: int, slots: int) -> dict[str, str]:
     configuration: str = LINE_SEPARATOR.join(
-        shader_check_screens_configuration(slots)
+        shader_check_screens_configuration(slots, width, height)
         + ["const bool MCV2_DEBUG_VIEW = false;", "const ivec3 MCV2_OUTLINE_COLOR = ivec3(0, 0, 0);", ""]
     )
+    key_slots: int = shader_check_key_slots(slots, width, height)
     bytes_height: int = shader_check_placeholders(width, height, slots)[BYTES_HEIGHT_PLACEHOLDER]
+    screen: str = LINE_SEPARATOR.join(
+        [
+            f"const int MCV2_SCREEN_INDEX = {shader_check_screen_index};",
+            f"const int MCV2_PAGE_SLOTS = {slots};",
+            PREDICTED_BANK_DECLARATION,
+            f"const int MCV2_KEY_SLOTS = {key_slots};",
+            f"const int MCV2_FIRST_SLOT = {shader_check_first_slot};",
+            f"const uint MCV2_STREAM_ID = {SHADER_CHECK_STREAM_ID}u;",
+            f"const int MCV2_VIDEO_WIDTH = {width};",
+            f"const int MCV2_VIDEO_HEIGHT = {height};",
+            f"const int MCV2_BYTES_WIDTH = {SHADER_CHECK_BYTES_WIDTH};",
+            f"const int MCV2_BYTES_HEIGHT = {bytes_height};",
+            f"const int MCV2_CELLS_WIDTH = {shader_check_cells_width(width)};",
+            f"const int MCV2_CELLS_HEIGHT = {shader_check_cells_height(height)};",
+            "const int MCV2_DEBUG_TOP = 0;",
+            "",
+        ]
+    )
     return {
-        "mcav:mcv2_config.glsl": configuration,
-        "mcav:mcv2_screen.glsl": LINE_SEPARATOR.join(
-            [
-                f"const int MCV2_SCREEN_INDEX = {shader_check_screen_index};",
-                f"const int MCV2_PAGE_SLOTS = {slots};",
-                f"const int MCV2_FIRST_SLOT = {shader_check_first_slot};",
-                f"const uint MCV2_STREAM_ID = {SHADER_CHECK_STREAM_ID}u;",
-                f"const int MCV2_VIDEO_WIDTH = {width};",
-                f"const int MCV2_VIDEO_HEIGHT = {height};",
-                f"const int MCV2_BYTES_WIDTH = {SHADER_CHECK_BYTES_WIDTH};",
-                f"const int MCV2_BYTES_HEIGHT = {bytes_height};",
-                f"const int MCV2_CELLS_WIDTH = {shader_check_cells_width(width)};",
-                f"const int MCV2_CELLS_HEIGHT = {shader_check_cells_height(height)};",
-                "const int MCV2_DEBUG_TOP = 0;",
-                "",
-            ]
-        ),
+        CONFIGURATION_INCLUDE: configuration,
+        SCREEN_INCLUDE: screen,
+        KEY_SCREEN_INCLUDE: screen.replace(PREDICTED_BANK_DECLARATION, KEY_BANK_DECLARATION),
     }
 
 
-def shader_check_screens_configuration(slots: Any) -> list[Any]:
+def shader_check_screens_configuration(slots: int, width: int, height: int) -> list[str]:
+    key_slots: int = shader_check_key_slots(slots, width, height)
     if shader_check_screen_index == 0:
         return [
             "const int MCV2_SCREENS = 1;",
             f"{TOTAL_SLOTS_DECLARATION_PREFIX}{slots};",
             f"const uint MCV2_SCREEN_STREAMS[1] = uint[1]({SHADER_CHECK_STREAM_ID}u);",
             f"const int MCV2_SCREEN_SLOTS[1] = int[1]({slots});",
+            f"const int MCV2_SCREEN_KEY_SLOTS[1] = int[1]({key_slots});",
             "const int MCV2_SCREEN_FIRST_SLOTS[1] = int[1](0);",
         ]
 
     total_slots: int = SHADER_CHECK_IDLE_SLOTS + slots
+    idle_key_slots: int = shader_check_key_slots(SHADER_CHECK_IDLE_SLOTS, width, height)
     return [
         "const int MCV2_SCREENS = 2;",
         f"{TOTAL_SLOTS_DECLARATION_PREFIX}{total_slots};",
         f"const uint MCV2_SCREEN_STREAMS[2] = uint[2]({SHADER_CHECK_IDLE_STREAM_ID}u, {SHADER_CHECK_STREAM_ID}u);",
         f"const int MCV2_SCREEN_SLOTS[2] = int[2]({SHADER_CHECK_IDLE_SLOTS}, {slots});",
+        f"const int MCV2_SCREEN_KEY_SLOTS[2] = int[2]({idle_key_slots}, {key_slots});",
         f"const int MCV2_SCREEN_FIRST_SLOTS[2] = int[2](0, {SHADER_CHECK_IDLE_SLOTS});",
     ]
 
@@ -2915,36 +3002,93 @@ def shader_check_resolve(source: Any | str, includes: Any, seen: set[str] | None
 
 
 def shader_check_page_number(page: bytes) -> int:
+    return shader_check_page_bits(page, SHADER_CHECK_PAGE_NUMBER_FIRST_BIT, SHADER_CHECK_PAGE_NUMBER_BITS)
+
+
+def shader_check_page_bits(page: bytes, first_bit: int, bit_count: int) -> int:
     value: int = 0
-    for bit in range(SHADER_CHECK_PAGE_NUMBER_BITS):
-        symbol_bit: int = SHADER_CHECK_PAGE_NUMBER_FIRST_BIT + bit
+    for bit in range(bit_count):
+        symbol_bit: int = first_bit + bit
         value |= (page[symbol_bit // SYMBOL_BITS] >> symbol_bit % SYMBOL_BITS & 1) << bit
 
     return value
 
 
-def shader_check_compile_via_spirv(includes: Any, classpath: Any) -> Path:
+def shader_check_key_slots(slots: int, width: int, height: int) -> int:
+    half: int = (slots + SHADER_CHECK_BANKS - 1) // SHADER_CHECK_BANKS
+    bound: int = shader_check_trivial_keyframe_bound(width, height)
+    trivial_pages: int = (bound + PAGE_CAPACITY - 1) // PAGE_CAPACITY
+    wanted: int = max(half, trivial_pages)
+    return min(slots, wanted)
+
+
+def shader_check_trivial_keyframe_bound(width: int, height: int) -> int:
+    roots: int = ((width + SUPERBLOCK_SIZE - 1) // SUPERBLOCK_SIZE) * ((height + SUPERBLOCK_SIZE - 1) // SUPERBLOCK_SIZE)
+    groups: int = (roots + MASK_BITS - 1) // MASK_BITS
+    checkpoints: int = (groups + DIRECTORY_GROUPS - 1) // DIRECTORY_GROUPS
+    walks: int = (roots + WALK_STRIDE - 1) // WALK_STRIDE
+    words: int = groups + checkpoints + len(LEAF_SIZES) + walks
+    return HEADER_BYTES + words * WORD_BYTES + roots * TRIVIAL_ROOT_BYTES
+
+
+def shader_check_slot(page: bytes, first_slot: int, key_slots: int) -> int:
+    number: int = shader_check_page_number(page)
+    bank_first_slot: int = shader_check_bank_first_slot(page, first_slot, key_slots)
+    return bank_first_slot + number
+
+
+def shader_check_bank_first_slot(page: bytes, first_slot: int, key_slots: int) -> int:
+    bank_offset: int = 0 if shader_check_page_is_keyframe(page) else key_slots
+    return first_slot + bank_offset
+
+
+def shader_check_page_fits_bank(page: bytes, key_slots: int, slots: int) -> bool:
+    number: int = shader_check_page_number(page)
+    bank_slots: int = key_slots if shader_check_page_is_keyframe(page) else slots - key_slots
+    return number < bank_slots
+
+
+def shader_check_page_is_keyframe(page: bytes) -> bool:
+    return shader_check_page_bits(page, SHADER_CHECK_PAGE_TYPE_FIRST_BIT, SHADER_CHECK_PAGE_TYPE_BITS) == KEYFRAME
+
+
+def shader_check_slot_row(slot: int, window_width: int) -> int:
+    return slot * page_rows(window_width)
+
+
+def shader_check_strip_rows(total_slots: int, screens: int, window_width: int) -> int:
+    return shader_check_slot_row(total_slots, window_width) + screens
+
+
+def shader_check_compile_via_spirv(includes: dict[str, str], classpath: str) -> Path:
     work: Path = Path(tempfile.mkdtemp(prefix=SPIRV_DIRECTORY_PREFIX))
     generated: Path = work / GENERATED_INCLUDES_NAME
     generated.mkdir()
     for name, text in includes.items():
         (generated / name.split(RESOURCE_NAMESPACE_SEPARATOR)[1]).write_text(text)
-    tool: str = MCV2_TOOLS_CLASS
-    command: list[Any] = [
-        JAVA_COMMAND,
-        NATIVE_ACCESS_FLAG,
-        CLASSPATH_FLAG,
-        classpath,
-        tool,
-        SHADER_COMPILE_COMMAND,
-        str(shader_check_pack),
-        str(generated),
-        str(work / COMPILED_SHADERS_NAME),
-        POST_ONLY_FLAG,
-    ]
-    subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    compiled: Path = work / COMPILED_SHADERS_NAME
+    variants: tuple[tuple[str, Path], ...] = (
+        (includes[SCREEN_INCLUDE], compiled),
+        (includes[KEY_SCREEN_INCLUDE], compiled / KEY_SHADER_PREFIX),
+    )
+    screen_file: Path = generated / SCREEN_INCLUDE.split(RESOURCE_NAMESPACE_SEPARATOR)[1]
+    for screen, output in variants:
+        screen_file.write_text(screen)
+        command: list[str] = [
+            JAVA_COMMAND,
+            NATIVE_ACCESS_FLAG,
+            CLASSPATH_FLAG,
+            classpath,
+            MCV2_TOOLS_CLASS,
+            SHADER_COMPILE_COMMAND,
+            str(shader_check_pack),
+            str(generated),
+            str(output),
+            POST_ONLY_FLAG,
+        ]
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 
-    return work / COMPILED_SHADERS_NAME
+    return compiled
 
 
 # a restarted keyframe may move the id backwards, a P frame may not

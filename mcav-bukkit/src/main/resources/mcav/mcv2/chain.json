@@ -39,6 +39,11 @@
       "height": @VIDEO_HEIGHT@,
       "persistent": true
     },
+    "mcav:mcv2_key_@S@": {
+      "width": @VIDEO_WIDTH@,
+      "height": @VIDEO_HEIGHT@,
+      "persistent": true
+    },
     "mcav:mcv2_next_@S@": {
       "width": @VIDEO_WIDTH@,
       "height": @VIDEO_HEIGHT@
@@ -49,6 +54,141 @@
     }
   },
   "decode": [
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/s@S@/key/mcv2_bytes",
+      "inputs": [
+        {
+          "sampler_name": "Main",
+          "target": "minecraft:main"
+        }
+      ],
+      "output": "mcav:mcv2_bytes_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/s@S@/key/mcv2_crc",
+      "inputs": [
+        {
+          "sampler_name": "Main",
+          "target": "minecraft:main"
+        }
+      ],
+      "output": "mcav:mcv2_crc_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/s@S@/key/mcv2_pages",
+      "inputs": [
+        {
+          "sampler_name": "Main",
+          "target": "minecraft:main"
+        },
+        {
+          "sampler_name": "Crc",
+          "target": "mcav:mcv2_crc_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_pages_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/s@S@/key/mcv2_status",
+      "inputs": [
+        {
+          "sampler_name": "Bytes",
+          "target": "mcav:mcv2_bytes_@S@"
+        },
+        {
+          "sampler_name": "Pages",
+          "target": "mcav:mcv2_pages_@S@"
+        },
+        {
+          "sampler_name": "State",
+          "target": "mcav:mcv2_state_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_status_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/s@S@/mcv2_resolve",
+      "inputs": [
+        {
+          "sampler_name": "Bytes",
+          "target": "mcav:mcv2_bytes_@S@"
+        },
+        {
+          "sampler_name": "Status",
+          "target": "mcav:mcv2_status_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_cells_@S@"
+    },
+    {
+      "vertex_shader": "mcav:post/s@S@/mcv2_decode",
+      "fragment_shader": "mcav:post/s@S@/mcv2_decode",
+      "inputs": [
+        {
+          "sampler_name": "Bytes",
+          "target": "mcav:mcv2_bytes_@S@"
+        },
+        {
+          "sampler_name": "Status",
+          "target": "mcav:mcv2_status_@S@"
+        },
+        {
+          "sampler_name": "Cells",
+          "target": "mcav:mcv2_cells_@S@"
+        },
+        {
+          "sampler_name": "Previous",
+          "target": "mcav:mcv2_key_@S@"
+        },
+        {
+          "sampler_name": "Key",
+          "target": "mcav:mcv2_key_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_next_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/mcv2_copy",
+      "inputs": [
+        {
+          "sampler_name": "In",
+          "target": "mcav:mcv2_next_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_key_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/mcv2_state",
+      "inputs": [
+        {
+          "sampler_name": "State",
+          "target": "mcav:mcv2_state_@S@"
+        },
+        {
+          "sampler_name": "Status",
+          "target": "mcav:mcv2_status_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_state_next_@S@"
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "mcav:post/mcv2_copy",
+      "inputs": [
+        {
+          "sampler_name": "In",
+          "target": "mcav:mcv2_state_next_@S@"
+        }
+      ],
+      "output": "mcav:mcv2_state_@S@"
+    },
     {
       "vertex_shader": "minecraft:core/screenquad",
       "fragment_shader": "mcav:post/s@S@/mcv2_bytes",
@@ -139,6 +279,10 @@
         {
           "sampler_name": "Previous",
           "target": "mcav:mcv2_previous_@S@"
+        },
+        {
+          "sampler_name": "Key",
+          "target": "mcav:mcv2_key_@S@"
         }
       ],
       "output": "mcav:mcv2_next_@S@"
