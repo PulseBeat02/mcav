@@ -90,9 +90,10 @@ Live sources (browsers, virtual machines, VNC desktops, streams, cameras, and vi
 configurable CPU budget. Throughput depends on the source, encoder preset and available CPU; 1080p30 is a measured
 workload, not a guarantee for every six-core server. A screen that cannot keep up steps down on its own, or you can
 pre-encode a file. Live playback keeps the dithered maps for players without the pack. Pre-encoded streams need the
-pack. Turn it on with `--codec mcv2` on any command that draws on a wall of maps, or with `mcv2.default-codec: mcv2` in
-`config.yml`. The [MCV2 article](https://mcav.readthedocs.io/en/latest/mcv2.html) explains how it works, its measured
-rates, quality and speed, and how it compares with H.264, VP9 and AV1.
+pack. Turn it on with `--codec mcv2` on `/mcav video map`, `/mcav image map`, `/mcav browser create`, or
+`/mcav vnc create`, or with `mcv2.default-codec: mcv2` in `config.yml`. The [MCV2
+article](https://mcav.readthedocs.io/en/latest/mcv2.html) explains how it works, its measured rates, quality and speed,
+and how it compares with H.264, VP9 and AV1.
 
 ---
 
