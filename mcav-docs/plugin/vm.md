@@ -31,7 +31,7 @@ plugin accepts only the options that describe a machine ([the full list](command
   nothing else on the server.
 - Hardware with `-m`, `-smp`, `-cpu`, `-machine`, `-accel`, `-boot`, `-name`, `-k`, `-vga` and `-rtc`, each with the
   values of its kind only, and a few switches such as `-snapshot` and `-no-reboot`.
-- Memory: at most half of the server's memory (or of its container's), and at least 512 MiB.
+- Memory: at most half of the memory of the server (or of its container), or up to 512 MiB if half is smaller.
 
 The display always stays on the loopback address the plugin chose for it. The guest's network card reaches nothing,
 neither the internet nor the server, unless `vm.allow-network` is on in `config.yml`.
