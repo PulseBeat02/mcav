@@ -88,7 +88,8 @@ import org.slf4j.LoggerFactory;
  * ({@link Mcv2#setFrameLimit(int, int)}): a P frame that would take more pages is encoded as a keyframe instead, and a
  * keyframe that would take more pages is searched again at a higher lambda. One that still has more pages than its
  * bank has slots is not sent, and the next is a keyframe. A screen without a P slot gets only keyframes
- * ({@link Mcv2#setKeyframesOnly(boolean)}).
+ * ({@link Mcv2#setKeyframesOnly(boolean)}), each of which counts with its whole time when the screen judges whether
+ * its encoder keeps up.
  *
  * <p>A {@link Mcv2Pacer} keeps the screen within what its budget sustains: when the frames take longer than the video
  * gives them, it first searches less hard, down the preset ladder from the screen's settings
@@ -817,7 +818,8 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     }
 
     final Mcv2FrameKind plannedKind = statistics.getPlannedKind();
-    this.followEncodeTime(started, plannedKind);
+    final Mcv2FrameKind pacingKind = predictedSlots == 0 ? Mcv2FrameKind.PREDICTED : plannedKind;
+    this.followEncodeTime(started, pacingKind);
 
     if (delivery != null) {
       this.deliver(delivery);

@@ -870,7 +870,8 @@ smaller video, and at worst the dithered maps.
 A keyframe must fit the screen's key bank and a P frame its P bank (Part 7), the two together its page slots (98,048
 bytes for eight), and a frame can never be more than 131,071 bytes. When a P frame comes out too big, the encoder writes
 a keyframe instead, without retrying the P frame. The screen still counts that keyframe as the P frame it replaced, with
-its whole time, when it judges whether its encoder keeps up; the keyframes it plans itself don't count. When a keyframe
+its whole time, when it judges whether its encoder keeps up; the keyframes it plans itself don't count. A screen
+without a P slot sends only keyframes, so there every keyframe counts with its whole time. When a keyframe
 comes out too big, which happens with busy pictures, the encoder searches it again with the λ raised by √2 (about 1.41)
 each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the smallest one that fits. If
 it's still too big, it writes the simplest keyframe there is: one solid 32x32 leaf per superblock, which even at

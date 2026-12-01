@@ -2535,14 +2535,14 @@ final class Mcv2ResultTest {
 
   @Test
   void shouldExcludeLiveKeyframeHandoffsFromPacing() throws InterruptedException {
-    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(this::pooledScreen, Mcv2FrameKind.KEYFRAME, Mcv2FrameKind.KEYFRAME);
+    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(this::pooledPredictedScreen, Mcv2FrameKind.KEYFRAME, Mcv2FrameKind.KEYFRAME);
     final int divisor = rung.getDivisor();
     assertEquals(1, divisor);
   }
 
   @Test
   void shouldPaceLivePredictedFrameHandoffs() throws InterruptedException {
-    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(this::pooledScreen, Mcv2FrameKind.PREDICTED, Mcv2FrameKind.PREDICTED);
+    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(this::pooledPredictedScreen, Mcv2FrameKind.PREDICTED, Mcv2FrameKind.PREDICTED);
     final int divisor = rung.getDivisor();
     assertEquals(2, divisor);
   }
@@ -2591,25 +2591,122 @@ final class Mcv2ResultTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(SendPath.class)
+  void shouldPaceKeyframesForAScreenWithoutPSlots(final SendPath path) throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = this.pooledScreen(budget);
+    final Mcv2 encoder = mock(Mcv2.class);
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    this.rungAfterSlowHandoffs(configuration, Mcv2FrameKind.KEYFRAME, Mcv2FrameKind.KEYFRAME, path, encoder, changes);
+
+    final int changeCount = changes.size();
+    assertEquals(1, changeCount);
+
+    final Mcv2Pacer.Change change = changes.getFirst();
+    final boolean steppedDown = change.isDown();
+    assertTrue(steppedDown);
+
+    final Mcv2Pacer.Rung expected = Mcv2Pacer.Rung.of(64, 32, 2);
+    final Mcv2Pacer.Rung rung = change.getTo();
+    assertEquals(expected, rung);
+
+    final double encodeMilliseconds = change.getEncodeMilliseconds();
+    assertEquals(25.0, encodeMilliseconds);
+
+    verify(encoder, never()).setKeyframesOnly(false);
+  }
+
+  @Test
+  void shouldPaceKeyframesWhenTheKeyBankTakesSeveralSlots() throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = this.pooledKeyBankScreen(budget);
+    final int keySlots = configuration.getKeySlots();
+    assertEquals(2, keySlots);
+
+    final int predictedSlots = configuration.getPredictedSlots();
+    assertEquals(0, predictedSlots);
+
+    final Mcv2 encoder = mock(Mcv2.class);
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(
+      configuration,
+      Mcv2FrameKind.KEYFRAME,
+      Mcv2FrameKind.KEYFRAME,
+      SendPath.STARTED,
+      encoder,
+      changes
+    );
+    final int divisor = rung.getDivisor();
+    assertEquals(2, divisor);
+  }
+
+  @Test
+  void shouldExcludeSynchronousKeyframesWhenPSlotsExist() throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = this.pooledPredictedScreen(budget);
+    final Mcv2 encoder = mock(Mcv2.class);
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    final Mcv2Pacer.Rung rung = this.rungAfterSlowHandoffs(
+      configuration,
+      Mcv2FrameKind.KEYFRAME,
+      Mcv2FrameKind.KEYFRAME,
+      SendPath.DIRECT,
+      encoder,
+      changes
+    );
+    final int divisor = rung.getDivisor();
+    assertEquals(1, divisor);
+  }
+
   private Mcv2Pacer.Rung rungAfterSlowHandoffs(
     final Function<Pool, Mcv2Configuration> screen,
     final Mcv2FrameKind kind,
     final Mcv2FrameKind plannedKind
   ) throws InterruptedException {
-    final AtomicLong clock = new AtomicLong();
     final Pool budget = this.interruptibleBudget();
     final Mcv2Configuration configuration = screen.apply(budget);
+    final Mcv2 encoder = mock(Mcv2.class);
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    return this.rungAfterSlowHandoffs(configuration, kind, plannedKind, SendPath.STARTED, encoder, changes);
+  }
+
+  private Mcv2Pacer.Rung rungAfterSlowHandoffs(
+    final Mcv2Configuration configuration,
+    final Mcv2FrameKind kind,
+    final Mcv2FrameKind plannedKind,
+    final SendPath path,
+    final Mcv2 encoder,
+    final List<Mcv2Pacer.Change> changes
+  ) throws InterruptedException {
+    final AtomicLong clock = new AtomicLong();
     final Mcv2Channel channel = mock(Mcv2Channel.class);
     when(channel.send(any())).thenReturn(OptionalInt.of(0));
-    final Mcv2 encoder = mock(Mcv2.class);
-    final Mcv2.Pending pending = mock(Mcv2.Pending.class);
-    when(pending.isKeyframe()).thenReturn(kind == Mcv2FrameKind.KEYFRAME);
-    when(encoder.begin(any(), anyInt(), anyInt(), anyLong())).thenAnswer(_ -> this.advanceHandoffClock(clock, pending));
-    final Mcv2.Encoded encoded = this.completedFrame(kind, plannedKind);
-    when(encoder.finish(pending)).thenReturn(encoded);
+
+    if (path == SendPath.STARTED) {
+      final Mcv2.Pending pending = mock(Mcv2.Pending.class);
+      when(pending.isKeyframe()).thenReturn(kind == Mcv2FrameKind.KEYFRAME);
+      when(encoder.begin(any(), anyInt(), anyInt(), anyLong())).thenAnswer(_ -> this.advanceHandoffClock(clock, pending));
+      final Mcv2.Encoded encoded = this.completedFrame(kind, plannedKind);
+      when(encoder.finish(pending)).thenReturn(encoded);
+    } else {
+      final byte[] data = Mcv2ChannelTest.keyframe();
+      when(encoder.encode(any(), anyInt(), anyInt(), anyLong())).thenAnswer(_ ->
+        this.advanceEncodingClock(clock, HANDOFF_DURATION_NANOSECONDS, data)
+      );
+      final Mcv2.Statistics statistics = Mcv2.Statistics.of(1, kind == Mcv2FrameKind.KEYFRAME, 1, 1, LAMBDA, plannedKind);
+      when(encoder.getStatistics()).thenReturn(Optional.of(statistics));
+    }
+
     final Mcv2Result result = new Mcv2Result(configuration, channel, null, clock::get, Runnable::run, _ -> encoder);
+    result.setPacingListener(changes::add);
     try (final ImageBuffer frame = Images.solid(64, 32, FRAME_COLOR)) {
-      result.start();
+      if (path == SendPath.STARTED) {
+        result.start();
+      } else {
+        result.resetPacer();
+      }
+
       result.applyFilter(frame, this.metadata);
       clock.set(FRAME_INTERVAL_NANOSECONDS);
       result.applyFilter(frame, this.metadata);
@@ -2653,6 +2750,23 @@ final class Mcv2ResultTest {
       .rows(1)
       .video(64, 32)
       .pageMap(PAGE_MAP)
+      .settings(Settings.FAST)
+      .encoderPool(budget)
+      .maximumFrameRate(0)
+      .build();
+  }
+
+  private Mcv2Configuration pooledKeyBankScreen(final Pool budget) {
+    return Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(WORLD, 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(2)
+      .rows(1)
+      .video(2560, 1440)
+      .pageMap(PAGE_MAP)
+      .pageSlots(2)
       .settings(Settings.FAST)
       .encoderPool(budget)
       .maximumFrameRate(0)
