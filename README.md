@@ -81,6 +81,8 @@ a resource pack decodes it on the player's GPU, in full color, at the resolution
 | MCV2, its `DEFAULT` preset, real Minecraft gameplay | 9.32 Mbit/s | 73.8 |
 
 The first two rows measure a procedural Minecraft test clip, which flatters MCV2; the last measures real gameplay.
+MCV2's rows show measurements made before it predicted every P frame from the last keyframe so that a viewer who misses
+a P frame still draws the next one correctly; on clips with motion the encoder now spends more rate than they show.
 
 MCV2 uses one encoder class, `Mcv2.java`, and one decoder shader, `mcv2.glsl`. The presets are `DEFAULT` and `FAST`. Its
 benchmark, fixture, digest and shader tools live in `mcav-bukkit`'s test sources: `Mcv2Tools.java`, `mcv2_tools.py` and
