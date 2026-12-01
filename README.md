@@ -81,6 +81,8 @@ a resource pack decodes it on the player's GPU, in full color, at the resolution
 | MCV2, its `DEFAULT` preset, real Minecraft gameplay | 9.32 Mbit/s | 73.8 |
 
 The first two rows measure a procedural Minecraft test clip, which flatters MCV2; the last measures real gameplay.
+MCV2's rows show measurements made before it predicted every P frame from the last keyframe so that a viewer who misses
+a P frame still draws the next one correctly; on clips with motion the encoder now spends more rate than they show.
 
 MCV2 uses one encoder class, `Mcv2.java`, and one decoder shader, `mcv2.glsl`. The presets are `DEFAULT` and `FAST`. Its
 benchmark, fixture, digest and shader tools live in `mcav-bukkit`'s test sources: `Mcv2Tools.java`, `mcv2_tools.py` and
@@ -90,9 +92,10 @@ Live sources (browsers, virtual machines, VNC desktops, streams, cameras, and vi
 configurable CPU budget. Throughput depends on the source, encoder preset and available CPU; 1080p30 is a measured
 workload, not a guarantee for every six-core server. A screen that cannot keep up steps down on its own, or you can
 pre-encode a file. Live playback keeps the dithered maps for players without the pack. Pre-encoded streams need the
-pack. Turn it on with `--codec mcv2` on any command that draws on a wall of maps, or with `mcv2.default-codec: mcv2` in
-`config.yml`. The [MCV2 article](https://mcav.readthedocs.io/en/latest/mcv2.html) explains how it works, its measured
-rates, quality and speed, and how it compares with H.264, VP9 and AV1.
+pack. Turn it on with `--codec mcv2` on `/mcav video map`, `/mcav image map`, `/mcav browser create`, or
+`/mcav vnc create`, or with `mcv2.default-codec: mcv2` in `config.yml`. The [MCV2
+article](https://mcav.readthedocs.io/en/latest/mcv2.html) explains how it works, its measured rates, quality and speed,
+and how it compares with H.264, VP9 and AV1.
 
 ---
 

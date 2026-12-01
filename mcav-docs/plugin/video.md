@@ -70,11 +70,12 @@ over from the one that played before, and gives them back to it when you release
 
 ## Filters
 
-Every video and image command takes `--filters "<chain>"`: filters applied to every frame, in the order written, before
-MCAV dithers or encodes the picture, such as `--filters "grayscale,blur=3,text=Live"`. A chain has at most 8 filters and
-256 characters, and the plugin bounds every argument, so the command's resolution bounds a filter's work. The [filter
-table](commands.md#filters) lists all 17 and their arguments. An `overlay=<name>` draws a PNG of the plugin's
-`plugins/MCAV/overlays` folder, which only the server owner fills; a player names it, never a path or a URL.
+The video and image commands that start media on maps, blocks, entities, the scoreboard or chat take
+`--filters "<chain>"`: filters applied to every frame, in the order written, before MCAV dithers or encodes the picture,
+such as `--filters "grayscale,blur=3,text=Live"`. A chain has at most 8 filters and 256 characters, and the plugin
+bounds every argument, so the command's resolution bounds a filter's work. The [filter table](commands.md#filters) lists
+all 17 and their arguments. An `overlay=<name>` draws a PNG of the plugin's `plugins/MCAV/overlays` folder, which only
+the server owner fills; a player names it, never a path or a URL.
 
 The library has a few more filters than the plugin offers ([filters](../library/filters.md)). Left out on purpose: face
 detection, which needs a classifier model the plugin does not ship and runs on every frame; resize and transpose, which

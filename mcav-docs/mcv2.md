@@ -1046,7 +1046,8 @@ that estimated global motion, the half-pixel interpolation, the per-frame descri
 of writing the index for frames those tables couldn't address. I also dropped what the encoder never wrote at all (three
 compact classes and the 2 KB codebook they needed), and the option of predicting every frame from the last keyframe
 instead of the previous frame (it made streams 14 to 65 % bigger). MCAV has since made that the rule, so that a skipped
-P frame doesn't stop the ones after it.
+P frame doesn't stop the ones after it. I measured the rates in this part before that rule, so on clips with motion the
+encoder now spends more rate than they show.
 
 The old MCV2 also had a second, slow search for pre-encoded files, which tried every way of splitting every square and
 several global motions per frame. There, it was worth it: the live search needed 6.5 % more rate on the proxy and 9.5 %
@@ -1098,6 +1099,10 @@ search for files, 26.0 % and 22.9 % more. In exchange, it is a much smaller prog
 measures.
 
 ## Part 12: Results
+
+I made the rate and quality measurements in this part before MCV2 predicted every P frame from the last keyframe so that
+a viewer who misses a P frame still draws the next one correctly. On clips with motion, the encoder now spends more rate
+than they show.
 
 ### The test clips
 
