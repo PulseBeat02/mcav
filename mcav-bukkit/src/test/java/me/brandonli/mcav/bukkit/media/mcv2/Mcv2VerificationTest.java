@@ -113,6 +113,7 @@ final class Mcv2VerificationTest {
 
   private static void verify(final Mcv2Decoder.Frame frame, final byte[] reference, final long referenceId, final byte[] picture) {
     final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT, ForkJoinPool.commonPool(), 4, Mcv2.Verification.VERIFIED);
+    final Mcv2FrameKind plannedKind = frame.isKeyframe() ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
     final Object pending = Mcv2Internals.construct(
       Mcv2.Pending.class,
       new Class<?>[] {
@@ -125,6 +126,7 @@ final class Mcv2VerificationTest {
         int.class,
         double.class,
         long.class,
+        Mcv2FrameKind.class,
       },
       encoder,
       frame.getData(),
@@ -134,7 +136,8 @@ final class Mcv2VerificationTest {
       frame.isKeyframe(),
       frame.getLeafCount(),
       72.0,
-      0L
+      0L,
+      plannedKind
     );
     Mcv2Internals.call(Mcv2.class, encoder, "verify", new Class<?>[] { Mcv2.Pending.class }, pending);
   }

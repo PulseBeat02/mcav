@@ -39,12 +39,13 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  *
  * <p>The screen reports how long every encoded P frame held its pipeline - the frame's search, and the wait for the
  * frame before it to be verified and sent, which is what bounds the frames it keeps up with; keyframes, which come
- * every few seconds and cost more, are left out. When the smoothed time has been over all of the time a frame has for
- * 1 second, the pacer steps down to the first rung below that the measured time predicts to fit in 85 % of its frame
- * time - the encode time grows with the pixels and with the preset's cost, the frame time with the frames skipped -
- * else to the first that keeps up at all, and to the dithered maps when none does; a faster preset at the same size
- * and frame rate, which keeps every frame the viewers see, only has to keep up. It judges a rung only after
- * 10 P frames on it, and does not step down in the first 5 seconds of the video, while a new encoder warms up.
+ * every few seconds and cost more, are left out. A P frame the encoder redoes as a keyframe still counts as the P frame
+ * it replaced. When the smoothed time has been over all of the time a frame has for 1 second, the pacer steps down to
+ * the first rung below that the measured time predicts to fit in 85 % of its frame time - the encode time grows with
+ * the pixels and with the preset's cost, the frame time with the frames skipped - else to the first that keeps up at
+ * all, and to the dithered maps when none does; a faster preset at the same size and frame rate, which keeps every
+ * frame the viewers see, only has to keep up. It judges a rung only after 10 P frames on it, and does not step down in
+ * the first 5 seconds of the video, while a new encoder warms up.
  *
  * <p>It steps back up when a rung above has been predicted to fit in 70 % of its frame time for 5 seconds, to the
  * highest such rung, and keeps off a rung it had to leave for 10 seconds, twice as long each time it leaves that rung

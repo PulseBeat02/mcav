@@ -178,7 +178,8 @@ final class Mcv2SettingsTest {
       Mcv2.Statistics.of(1, false, 2, 3, 4),
       Mcv2.Statistics.of(1, true, 9, 3, 4),
       Mcv2.Statistics.of(1, true, 2, 9, 4),
-      Mcv2.Statistics.of(1, true, 2, 3, 9)
+      Mcv2.Statistics.of(1, true, 2, 3, 9),
+      Mcv2.Statistics.of(1, true, 2, 3, 4, Mcv2FrameKind.PREDICTED)
     );
   }
 
@@ -187,8 +188,32 @@ final class Mcv2SettingsTest {
     final Mcv2.Statistics statistics = Mcv2.Statistics.of(1, true, 2, 3, 4);
 
     final int hash = statistics.hashCode();
-    final int expected = Objects.hash(1, true, 2, 3L, 4.0);
+    final int expected = Objects.hash(1, true, 2, 3L, 4.0, Mcv2FrameKind.KEYFRAME);
     assertEquals(expected, hash);
+
+    final Mcv2.Statistics redoneStatistics = Mcv2.Statistics.of(1, true, 2, 3, 4, Mcv2FrameKind.PREDICTED);
+
+    final int redoneHash = redoneStatistics.hashCode();
+    final int expectedRedoneHash = Objects.hash(1, true, 2, 3L, 4.0, Mcv2FrameKind.PREDICTED);
+    assertEquals(expectedRedoneHash, redoneHash);
+  }
+
+  @Test
+  void shouldPlanTheFramesOwnKindByDefault() {
+    final Mcv2.Statistics predictedStatistics = Mcv2.Statistics.of(1, false, 2, 3, 4);
+
+    final Mcv2FrameKind predictedPlannedKind = predictedStatistics.getPlannedKind();
+    assertEquals(Mcv2FrameKind.PREDICTED, predictedPlannedKind);
+
+    final Mcv2.Statistics keyframeStatistics = Mcv2.Statistics.of(1, true, 2, 3, 4);
+
+    final Mcv2FrameKind keyframePlannedKind = keyframeStatistics.getPlannedKind();
+    assertEquals(Mcv2FrameKind.KEYFRAME, keyframePlannedKind);
+  }
+
+  @Test
+  void shouldRejectANullPlannedKind() {
+    assertThrows(NullPointerException.class, () -> Mcv2.Statistics.of(1, true, 2, 3, 4, null));
   }
 
   @Test
@@ -196,7 +221,7 @@ final class Mcv2SettingsTest {
     final Mcv2.Statistics statistics = Mcv2.Statistics.of(1, true, 2, 3, 4);
 
     final String description = statistics.toString();
-    assertEquals("Statistics{bytes=1, keyframe=true, leaves=2, nanoseconds=3, lambda=4.0}", description);
+    assertEquals("Statistics{bytes=1, keyframe=true, leaves=2, nanoseconds=3, lambda=4.0, plannedKind=KEYFRAME}", description);
   }
 
   @Test
@@ -230,7 +255,10 @@ final class Mcv2SettingsTest {
     final Mcv2.Encoded encoded = Mcv2.Encoded.of(new byte[] { 1 }, statistics);
 
     final String description = encoded.toString();
-    assertEquals("Encoded{dataBytes=1, statistics=Statistics{bytes=1, keyframe=true, leaves=2, nanoseconds=3, lambda=4.0}}", description);
+    assertEquals(
+      "Encoded{dataBytes=1, statistics=Statistics{bytes=1, keyframe=true, leaves=2, nanoseconds=3, lambda=4.0, plannedKind=KEYFRAME}}",
+      description
+    );
   }
 
   @Test

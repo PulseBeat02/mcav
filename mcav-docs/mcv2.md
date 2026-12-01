@@ -869,14 +869,16 @@ smaller video, and at worst the dithered maps.
 
 A keyframe must fit the screen's key bank and a P frame its P bank (Part 7), the two together its page slots (98,048
 bytes for eight), and a frame can never be more than 131,071 bytes. When a P frame comes out too big, the encoder writes
-a keyframe instead, without retrying the P frame. When a keyframe comes out too big, which happens with busy pictures,
-the encoder searches it again with the λ raised by √2 (about 1.41) each time, up to sixteen times (256 times the λ), so
-the frame keeps a λ within √2 of the smallest one that fits. If it's still too big, it writes the simplest keyframe
-there is: one solid 32x32 leaf per superblock, which even at 4096x4096 is at most 76,064 bytes (the header, a
-26,892-byte index and 49,152 bytes of colors). So the key bank is half the page slots, rounded up, or, if more, as many
-as that keyframe needs at the video's size, and at most all of them; the P bank is the rest. Live screens can also give
-the encoder a time budget per frame: when it runs out, the superblocks not yet searched get the cheapest choice (SKIP,
-or a solid color in a keyframe), and the next frames fix them.
+a keyframe instead, without retrying the P frame. The screen still counts that keyframe as the P frame it replaced, with
+its whole time, when it judges whether its encoder keeps up; the keyframes it plans itself don't count. When a keyframe
+comes out too big, which happens with busy pictures, the encoder searches it again with the λ raised by √2 (about 1.41)
+each time, up to sixteen times (256 times the λ), so the frame keeps a λ within √2 of the smallest one that fits. If
+it's still too big, it writes the simplest keyframe there is: one solid 32x32 leaf per superblock, which even at
+4096x4096 is at most 76,064 bytes (the header, a 26,892-byte index and 49,152 bytes of colors). So the key bank is half
+the page slots, rounded up, or, if more, as many as that keyframe needs at the video's size, and at most all of them;
+the P bank is the rest. Live screens can also give the encoder a time budget per frame: when it runs out, the
+superblocks not yet searched get the cheapest choice (SKIP, or a solid color in a keyframe), and the next frames fix
+them.
 
 ### Writing the frame
 
