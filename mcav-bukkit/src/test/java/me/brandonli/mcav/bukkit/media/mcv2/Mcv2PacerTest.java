@@ -72,6 +72,18 @@ final class Mcv2PacerTest {
 
   private static final Mcv2Pacer.Preset FAST = Mcv2Pacer.Preset.of("live-fast", 0.5);
 
+  private static final int WINDOW_VIDEO_FRAMES_PER_SECOND = 30;
+
+  private static final int STRETCH_SECONDS = 20;
+
+  private static final int BUSY_FULL_ENCODING_MILLISECONDS = 160;
+  private static final int QUIET_FULL_ENCODING_MILLISECONDS = 80;
+
+  private static final int BUSY_ENCODING_MILLISECONDS = 30;
+  private static final int QUIET_ENCODING_MILLISECONDS = 5;
+
+  private static final int STEP_DOWN_FRAME_LIMIT = 1000;
+
   @Test
   void shouldBuildTheLadderFromTheSizes() {
     final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL, SMALL));
@@ -336,8 +348,8 @@ final class Mcv2PacerTest {
     final Mcv2Pacer.Rung rung = pacer.getRung();
     assertEquals(expectedRung, rung);
 
-    // once the budget frees, the slower preset is predicted at 5 ms, within 0.7 of 20 ms: the pacer climbs back to it
-    final Mcv2Pacer.Change climbed = driver.play(20, 5);
+    // the climb waits for the 22 ms peak to leave the last minute; then the slower preset is predicted at 5 ms, within 0.7 of 20 ms
+    final Mcv2Pacer.Change climbed = driver.play(50, 5);
     assertNotNull(climbed);
 
     final String climbDescription = climbed.describe();
@@ -519,29 +531,26 @@ final class Mcv2PacerTest {
     assertEquals(expectedRung, rung);
 
     /*
-     * 720p now takes 4 ms, 1080p 9 ms: 1080p at 60 fps would fit in 0.7 of its 16.7 ms, but the pacer keeps off the top
-     * rung it left for ten seconds, so it climbs to 1080p at 30 fps first, the best rung it may take
+     * the climb waits a minute for the busy peak to leave the window; the block is over by then, so it takes the
+     * highest rung that fits with room
      */
-    driver.play(30, 9);
+    driver.play(70, 9);
     final int changeCount = driver.changes.size();
-    assertEquals(3, changeCount);
+    assertEquals(2, changeCount);
 
     final Mcv2Pacer.Change first = driver.changes.get(1);
     final boolean stepsDown = first.isDown();
     assertFalse(stepsDown);
 
-    final Mcv2Pacer.Rung expectedFirstTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
+    final Mcv2Pacer.Rung expectedFirstTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
     final Mcv2Pacer.Rung firstTo = first.getTo();
     assertEquals(expectedFirstTo, firstTo);
 
     final String description = first.describe();
     assertEquals(
-      "MCV2 screen steps back up to 1920x1080 at 30 fps: encoding 1280x720 takes 4.0 ms per frame, well within the 66.7 ms a frame has at 15 fps",
+      "MCV2 screen steps back up to 1920x1080 at 60 fps: encoding 1280x720 takes 4.0 ms per frame, well within the 66.7 ms a frame has at 15 fps",
       description
     );
-    final Mcv2Pacer.Rung expectedSecondTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
-    final Mcv2Pacer.Rung secondTo = driver.changes.get(2).getTo();
-    assertEquals(expectedSecondTo, secondTo);
 
     final Mcv2Pacer.Rung expectedRungAfterClimb = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
     final Mcv2Pacer.Rung rungAfterClimb = pacer.getRung();
@@ -550,51 +559,42 @@ final class Mcv2PacerTest {
 
   @Test
   void shouldKeepOffARungItHadToLeave() {
+    /*
+     * repeated failures lengthen the block until it outlasts the peak window; the rung returns only after the block
+     * ends and it has fitted with room long enough
+     */
     final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL));
     final Driver driver = new Driver(pacer, 60, 0);
+    final Mcv2Pacer.Rung top = pacer.getLadder().getFirst();
+    final Mcv2Pacer.Rung lower = pacer.getLadder().get(1);
     driver.play(5, 5);
+    for (int stepNumber = 0; stepNumber < 3; stepNumber++) {
+      driver.play(2, ENCODING_MILLISECONDS);
+      final Mcv2Pacer.Rung rungAfterStep = pacer.getRung();
+      assertEquals(lower, rungAfterStep);
+
+      driver.play(70, 11);
+      final Mcv2Pacer.Rung rungAfterReturn = pacer.getRung();
+      assertEquals(top, rungAfterReturn);
+    }
+
     driver.play(2, ENCODING_MILLISECONDS);
-    final Mcv2Pacer.Rung expectedAfterStep = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
-    final Mcv2Pacer.Rung rungAfterStep = pacer.getRung();
-    assertEquals(expectedAfterStep, rungAfterStep);
+    final Mcv2Pacer.Rung rungAfterFourthStep = pacer.getRung();
+    assertEquals(lower, rungAfterFourthStep);
 
-    // 11 ms would fit 60 fps with room, but the top rung is kept off for ten seconds
-    driver.play(9, 11);
-    final int changeCount = driver.changes.size();
-    assertEquals(1, changeCount);
+    driver.play(70, 11);
+    final Mcv2Pacer.Rung rungAfterWindow = pacer.getRung();
+    assertEquals(lower, rungAfterWindow);
 
-    driver.play(7, 11);
-    final Mcv2Pacer.Rung expectedAfterWait = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
-    final Mcv2Pacer.Rung rungAfterWait = pacer.getRung();
-    assertEquals(expectedAfterWait, rungAfterWait);
-
-    // leaving it again keeps it off twice as long
-    driver.play(2, ENCODING_MILLISECONDS);
-    final Mcv2Pacer.Rung expectedAfterSecondStep = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
-    final Mcv2Pacer.Rung rungAfterSecondStep = pacer.getRung();
-    assertEquals(expectedAfterSecondStep, rungAfterSecondStep);
-
-    driver.play(19, 11);
-    final Mcv2Pacer.Rung expectedDuringLongerWait = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
-    final Mcv2Pacer.Rung rungDuringLongerWait = pacer.getRung();
-    assertEquals(expectedDuringLongerWait, rungDuringLongerWait);
-
-    driver.play(7, 11);
-    final Mcv2Pacer.Rung expectedAfterLongerWait = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
-    final Mcv2Pacer.Rung rungAfterLongerWait = pacer.getRung();
-    assertEquals(expectedAfterLongerWait, rungAfterLongerWait);
-
-    // holding the top rung as long as it would next be kept off, forty seconds, makes the wait short again
-    driver.play(41, 11);
-    driver.play(2, ENCODING_MILLISECONDS);
-    final Mcv2Pacer.Rung expectedAfterThirdStep = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
-    final Mcv2Pacer.Rung rungAfterThirdStep = pacer.getRung();
-    assertEquals(expectedAfterThirdStep, rungAfterThirdStep);
+    final int changeCountBeforeBlockEnds = driver.changes.size();
+    assertEquals(7, changeCountBeforeBlockEnds);
 
     driver.play(16, 11);
-    final Mcv2Pacer.Rung expectedAfterShortWait = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1);
-    final Mcv2Pacer.Rung rungAfterShortWait = pacer.getRung();
-    assertEquals(expectedAfterShortWait, rungAfterShortWait);
+    final Mcv2Pacer.Rung rungAfterReturn = pacer.getRung();
+    assertEquals(top, rungAfterReturn);
+
+    final int changeCountAfterReturn = driver.changes.size();
+    assertEquals(8, changeCountAfterReturn);
   }
 
   @Test
@@ -826,7 +826,14 @@ final class Mcv2PacerTest {
     final Mcv2Pacer.Rung rung = pacer.getRung();
     assertEquals(expectedRung, rung);
 
-    driver.play(30, 9);
+    driver.play(60, 15);
+    final int changeCountBeforeClimb = driver.changes.size();
+    assertEquals(1, changeCountBeforeClimb);
+
+    driver.play(10, 15);
+    final int changeCountAfterClimb = driver.changes.size();
+    assertEquals(2, changeCountAfterClimb);
+
     final Mcv2Pacer.Rung expectedClimbTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
     final Mcv2Pacer.Rung climbTo = driver.changes.get(1).getTo();
     assertEquals(expectedClimbTo, climbTo);
@@ -836,8 +843,9 @@ final class Mcv2PacerTest {
   void shouldClimbWhenTheRungItLeftIsFreeAndFitsExactlyWithRoom() {
     /*
      * 62.5 fps: 25 ms per frame steps down to 31.25 fps; there 11.2 ms is exactly 0.7 of the 16 ms a frame has at the
-     * top, which is kept off for ten seconds - 625 frames, so the frame that frees it is one the pacer encodes - and
-     * the climb comes five seconds of room later, at the first encoded frame after them: 939 frames after the step
+     * top, so the top fits with room once the 25 ms peak leaves, at the first encoded frame 60 s after 31.25 fps's
+     * first sample (3751 frames after the step), and the climb comes five seconds of room later, at the first encoded
+     * frame after them
      */
     final double room = Mcv2Pacer.ROOM * 16.0;
     assertEquals(11.2, room);
@@ -849,12 +857,12 @@ final class Mcv2PacerTest {
     assertEquals(expectedTo, to);
 
     final long stepped = clock.now;
-    final Mcv2Pacer.Change climb = clock.until(11.2, 2000);
+    final Mcv2Pacer.Change climb = clock.until(11.2, 5000);
     final Mcv2Pacer.Rung expectedClimbTo = pacer.getLadder().getFirst();
     final Mcv2Pacer.Rung climbTo = climb.getTo();
     assertEquals(expectedClimbTo, climbTo);
 
-    final long expectedNow = stepped + 939 * FRAME_62;
+    final long expectedNow = stepped + 4065 * FRAME_62;
     final long now = clock.now;
     assertEquals(expectedNow, now);
   }
@@ -862,8 +870,9 @@ final class Mcv2PacerTest {
   @Test
   void shouldClimbExactlyFiveSecondsAfterRoomAppears() {
     /*
-     * 50 fps: 30 ms per frame steps down to 25 fps; there 10 ms leaves room at the top once it is free, from the first
-     * encoded frame at or after ten seconds (501 frames after the step), and the climb comes exactly five seconds later
+     * 50 fps: 30 ms per frame steps down to 25 fps; there 10 ms leaves room at the top once the 30 ms peak leaves, from
+     * the first encoded frame 60 s after 25 fps's first sample (3001 frames after the step), and the climb comes
+     * exactly five seconds later
      */
     final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL));
     final Exact clock = new Exact(pacer, FRAME_50, 0);
@@ -872,8 +881,8 @@ final class Mcv2PacerTest {
     assertEquals(expectedTo, to);
 
     final long stepped = clock.now;
-    clock.until(10, 2000);
-    final long expectedNow = stepped + 751 * FRAME_50;
+    clock.until(10, 5000);
+    final long expectedNow = stepped + 3251 * FRAME_50;
     final long now = clock.now;
     assertEquals(expectedNow, now);
 
@@ -883,20 +892,34 @@ final class Mcv2PacerTest {
   }
 
   @Test
-  void shouldKeepOffOnlyTenSecondsAgainARungHeldAsLongAsItWouldNextBeKeptOff() {
+  void shouldLetTheWindowDecideWhenARungHeldAsLongAsItsNextWaitReturns() {
     /*
-     * 50 fps. Leaving the top rung doubles how long it is kept off the next time it is left, unless it held meanwhile
-     * as long as that next wait: step down, climb back after ten seconds, hold the top exactly twenty seconds, then
-     * leave it at once (61 ms per frame is over at the first frame) - the top is then kept off ten seconds, not twenty
+     * holding a rung exactly as long as its next wait resets the block before an immediate overload; the peak window
+     * then decides when the rung returns
      */
     final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL));
     final Exact clock = new Exact(pacer, FRAME_50, 0);
-    clock.until(30, 1000);
-    final Mcv2Pacer.Rung expectedTo = pacer.getLadder().getFirst();
-    final Mcv2Pacer.Rung to = clock.until(10, 2000).getTo();
-    assertEquals(expectedTo, to);
-    // the top's first encoded frame starts its hold; 1000 frames later is exactly twenty seconds
-    for (int frameNumber = 0; frameNumber < 1001; frameNumber++) {
+    final Mcv2Pacer.Rung top = pacer.getLadder().getFirst();
+    for (int stepNumber = 0; stepNumber < 3; stepNumber++) {
+      final boolean stepsDown = clock.until(30, 1000).isDown();
+      assertTrue(stepsDown);
+
+      final Mcv2Pacer.Rung climbedTo = clock.until(10, 5000).getTo();
+      assertEquals(top, climbedTo);
+    }
+
+    final boolean fourthStepsDown = clock.until(30, 1000).isDown();
+    assertTrue(fourthStepsDown);
+
+    final long fourthStepped = clock.now;
+    final Mcv2Pacer.Rung fourthClimbedTo = clock.until(10, 5000).getTo();
+    assertEquals(top, fourthClimbedTo);
+
+    final long expectedFourthReturn = fourthStepped + 4251 * FRAME_50;
+    final long fourthReturn = clock.now;
+    assertEquals(expectedFourthReturn, fourthReturn);
+
+    for (int frameNumber = 0; frameNumber < 8001; frameNumber++) {
       final Mcv2Pacer.@Nullable Change change = clock.frame(10);
       assertNull(change);
     }
@@ -906,27 +929,50 @@ final class Mcv2PacerTest {
     assertTrue(stepsDown);
 
     final long stepped = clock.now;
-    // back on 25 fps and 16.7 fps frames of 10 ms fit with room; the top is free again ten seconds after the step
-    while (!pacer.getRung().equals(pacer.getLadder().getFirst()) && clock.now < stepped + 30 * SECOND) {
+    while (!pacer.getRung().equals(top) && clock.now < stepped + 90 * SECOND) {
       clock.frame(10);
     }
 
-    final boolean climbedBackSoon = clock.now < stepped + 20 * SECOND;
+    final Mcv2Pacer.Rung rung = pacer.getRung();
+    assertEquals(top, rung);
+
+    final boolean climbedBackSoon = clock.now < stepped + 80 * SECOND;
     assertTrue(climbedBackSoon, CLIMBED_BACK_PREFIX + (clock.now - stepped) / NANOSECONDS_PER_SECOND + AFTER_THE_STEP_SUFFIX);
+
+    final long expectedNow = stepped + 3253 * FRAME_50;
+    final long now = clock.now;
+    assertEquals(expectedNow, now);
   }
 
   @Test
   void shouldKeepOffTwiceAsLongARungThatFailsSoonAfterItsReturn() {
     /*
-     * 50 fps: step down, climb back after ten seconds, hold the top for six seconds, then leave it at once - the top
-     * held less than the twenty seconds it would next be kept off, so it is kept off those twenty seconds
+     * room starts at block equality when the lower rung encodes every frame; a short hold before another failure
+     * keeps the doubled block even when the peak window has passed
      */
-    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL));
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL), List.of(LIVE, FAST), Mcv2Pacer.Floor.DITHERED_MAPS);
     final Exact clock = new Exact(pacer, FRAME_50, 0);
-    clock.until(30, 1000);
-    final Mcv2Pacer.Rung expectedTo = pacer.getLadder().getFirst();
-    final Mcv2Pacer.Rung to = clock.until(10, 2000).getTo();
-    assertEquals(expectedTo, to);
+    final Mcv2Pacer.Rung top = pacer.getLadder().getFirst();
+    for (int stepNumber = 0; stepNumber < 3; stepNumber++) {
+      final boolean stepsDown = clock.until(30, 1000).isDown();
+      assertTrue(stepsDown);
+
+      final Mcv2Pacer.Rung climbedTo = clock.until(5, 5000).getTo();
+      assertEquals(top, climbedTo);
+    }
+
+    final Mcv2Pacer.Change fourthLeave = clock.until(30, 1000);
+    final Mcv2Pacer.Rung expectedLower = pacer.getLadder().get(1);
+    final boolean leftForFasterPreset = fourthLeave.isDown() && expectedLower.equals(fourthLeave.getTo());
+    assertTrue(leftForFasterPreset);
+
+    final long fourthStepped = clock.now;
+    final Mcv2Pacer.Rung fourthClimbedTo = clock.until(5, 5000).getTo();
+    assertEquals(top, fourthClimbedTo);
+
+    final long expectedFourthReturn = fourthStepped + 4250 * FRAME_50;
+    final long fourthReturn = clock.now;
+    assertEquals(expectedFourthReturn, fourthReturn);
 
     for (int frameNumber = 0; frameNumber < 300; frameNumber++) {
       final Mcv2Pacer.@Nullable Change change = clock.frame(10);
@@ -937,18 +983,17 @@ final class Mcv2PacerTest {
     assertTrue(stepsDown);
 
     final long stepped = clock.now;
-    while (!pacer.getRung().equals(pacer.getLadder().getFirst()) && clock.now < stepped + 60 * SECOND) {
-      clock.frame(10);
+    while (!pacer.getRung().equals(top) && clock.now < stepped + 180 * SECOND) {
+      clock.frame(5);
     }
 
-    final boolean keptOffTwentySeconds = clock.now >= stepped + 20 * SECOND;
-    assertTrue(keptOffTwentySeconds, CLIMBED_BACK_PREFIX + (clock.now - stepped) / NANOSECONDS_PER_SECOND + AFTER_THE_STEP_SUFFIX);
+    final boolean keptOffOneHundredSixtySeconds = clock.now >= stepped + 160 * SECOND;
+    assertTrue(keptOffOneHundredSixtySeconds, CLIMBED_BACK_PREFIX + (clock.now - stepped) / NANOSECONDS_PER_SECOND + AFTER_THE_STEP_SUFFIX);
 
-    final Mcv2Pacer.Rung expectedRung = pacer.getLadder().getFirst();
     final Mcv2Pacer.Rung rung = pacer.getRung();
-    assertEquals(expectedRung, rung, "the held-off rung eventually returns");
+    assertEquals(top, rung, "the held-off rung eventually returns");
 
-    final boolean climbedBeforeDeadline = clock.now < stepped + 60 * SECOND;
+    final boolean climbedBeforeDeadline = clock.now < stepped + 180 * SECOND;
     assertTrue(climbedBeforeDeadline, "the climb occurred before the loop deadline");
   }
 
@@ -1025,16 +1070,34 @@ final class Mcv2PacerTest {
   }
 
   @Test
-  void shouldKeepOffOnlyTheFirstWaitAgainARungThatHoldsExactlyItsNextWait() {
-    // 50 fps: the top fails and is kept off ten seconds, so a second failure would keep it off twenty
+  void shouldResetTheBlockAfterAnExactHoldBeforeAnImmediateOverload() {
+    /*
+     * an exact hold resets the block before a single far-over frame ends the hold; sustained overload then leaves
+     * the rung with the reset block, so its return is decided by the peak window
+     */
     final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL));
     final Exact clock = new Exact(pacer, FRAME_50, 0);
-    clock.until(30, 1000);
-    final Mcv2Pacer.Rung expectedTo = pacer.getLadder().getFirst();
-    final Mcv2Pacer.Rung to = clock.until(10, 2000).getTo();
-    assertEquals(expectedTo, to);
-    // its first frame back starts the hold; the 1,000th after it ends exactly the twenty seconds it held
-    for (int frameNumber = 0; frameNumber <= 1000; frameNumber++) {
+    final Mcv2Pacer.Rung top = pacer.getLadder().getFirst();
+    for (int stepNumber = 0; stepNumber < 3; stepNumber++) {
+      final boolean stepsDown = clock.until(30, 1000).isDown();
+      assertTrue(stepsDown);
+
+      final Mcv2Pacer.Rung climbedTo = clock.until(10, 5000).getTo();
+      assertEquals(top, climbedTo);
+    }
+
+    final boolean fourthStepsDown = clock.until(30, 1000).isDown();
+    assertTrue(fourthStepsDown);
+
+    final long fourthStepped = clock.now;
+    final Mcv2Pacer.Rung fourthClimbedTo = clock.until(10, 5000).getTo();
+    assertEquals(top, fourthClimbedTo);
+
+    final long expectedFourthReturn = fourthStepped + 4251 * FRAME_50;
+    final long fourthReturn = clock.now;
+    assertEquals(expectedFourthReturn, fourthReturn);
+
+    for (int frameNumber = 0; frameNumber < 8001; frameNumber++) {
       final Mcv2Pacer.@Nullable Change change = clock.frame(10);
       assertNull(change);
     }
@@ -1047,13 +1110,19 @@ final class Mcv2PacerTest {
     assertTrue(stepsDown);
 
     final long stepped = clock.now;
-    while (!pacer.getRung().equals(pacer.getLadder().getFirst()) && clock.now < stepped + 60 * SECOND) {
+    while (!pacer.getRung().equals(top) && clock.now < stepped + 90 * SECOND) {
       clock.frame(10);
     }
 
-    // the hold ended the doubled wait: ten seconds kept off and five of room, not twenty and five
-    final boolean climbedBackSoon = clock.now - stepped < 20 * SECOND;
+    final Mcv2Pacer.Rung rung = pacer.getRung();
+    assertEquals(top, rung);
+
+    final boolean climbedBackSoon = clock.now < stepped + 80 * SECOND;
     assertTrue(climbedBackSoon, CLIMBED_BACK_PREFIX + (clock.now - stepped) / NANOSECONDS_PER_SECOND + AFTER_THE_STEP_SUFFIX);
+
+    final long expectedNow = stepped + 3251 * FRAME_50;
+    final long now = clock.now;
+    assertEquals(expectedNow, now);
   }
 
   @Test
@@ -1241,6 +1310,208 @@ final class Mcv2PacerTest {
     assertThrows(NullPointerException.class, () -> Mcv2Pacer.Change.of(Mcv2Pacer.Rung.DITHERED, null, false, 0, 0, 0));
   }
 
+  @Test
+  void shouldNotClimbWhileABusyStretchIsInTheLastMinute() {
+    // alternating busy and quiet stretches keep a busy peak in the window, so a quiet stretch cannot prompt a climb
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL), List.of(LIVE, FAST), Mcv2Pacer.Floor.DITHERED_MAPS);
+    final Driver driver = new Driver(pacer, WINDOW_VIDEO_FRAMES_PER_SECOND, 0);
+    final Mcv2Pacer.Change change = driver.play(STRETCH_SECONDS, BUSY_FULL_ENCODING_MILLISECONDS);
+    assertNotNull(change);
+
+    final Mcv2Pacer.Rung expectedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 3, FAST);
+    final Mcv2Pacer.Rung to = change.getTo();
+    assertEquals(expectedTo, to);
+
+    final boolean down = change.isDown();
+    assertTrue(down);
+
+    final int changeCount = driver.changes.size();
+    assertEquals(1, changeCount);
+
+    for (int stretchNumber = 0; stretchNumber < 4; stretchNumber++) {
+      final Mcv2Pacer.Change quiet = driver.play(STRETCH_SECONDS, QUIET_FULL_ENCODING_MILLISECONDS);
+      assertNull(quiet);
+
+      final int quietChangeCount = driver.changes.size();
+      assertEquals(1, quietChangeCount);
+
+      final Mcv2Pacer.Change busy = driver.play(STRETCH_SECONDS, BUSY_FULL_ENCODING_MILLISECONDS);
+      assertNull(busy);
+
+      final int busyChangeCount = driver.changes.size();
+      assertEquals(1, busyChangeCount);
+    }
+  }
+
+  @Test
+  void shouldClimbOnceAfterAMinuteOfQuiet() {
+    // after a step down, quiet encoding must fill the peak window before sustained room permits a climb
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL), List.of(LIVE, FAST), Mcv2Pacer.Floor.DITHERED_MAPS);
+    final Driver driver = new Driver(pacer, WINDOW_VIDEO_FRAMES_PER_SECOND, 0);
+    final Mcv2Pacer.Change change = driver.play(STRETCH_SECONDS, BUSY_FULL_ENCODING_MILLISECONDS);
+    assertNotNull(change);
+
+    final Mcv2Pacer.Rung expectedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 3, FAST);
+    final Mcv2Pacer.Rung to = change.getTo();
+    assertEquals(expectedTo, to);
+
+    final boolean down = change.isDown();
+    assertTrue(down);
+
+    final int changeCount = driver.changes.size();
+    assertEquals(1, changeCount);
+
+    final Mcv2Pacer.Change quiet = driver.play(45, QUIET_FULL_ENCODING_MILLISECONDS);
+    assertNull(quiet);
+
+    final int quietChangeCount = driver.changes.size();
+    assertEquals(1, quietChangeCount);
+
+    final Mcv2Pacer.Change climbed = driver.play(25, QUIET_FULL_ENCODING_MILLISECONDS);
+    assertNotNull(climbed);
+
+    final Mcv2Pacer.Rung expectedClimbedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2, FAST);
+    final Mcv2Pacer.Rung climbedTo = climbed.getTo();
+    assertEquals(expectedClimbedTo, climbedTo);
+
+    final boolean climbedDown = climbed.isDown();
+    assertFalse(climbedDown);
+
+    final int climbedChangeCount = driver.changes.size();
+    assertEquals(2, climbedChangeCount);
+  }
+
+  @Test
+  void shouldForgetAPeakOlderThanTheWindowAfterDeltaFramesStop() {
+    // keyframes keep arrivals going while delta samples stop; the next delta sample must discard peaks outside the window
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL), List.of(LIVE, FAST), Mcv2Pacer.Floor.DITHERED_MAPS);
+    final Exact clock = new Exact(pacer, FRAME_50, 0);
+    final Mcv2Pacer.Change change = clock.until(BUSY_ENCODING_MILLISECONDS, STEP_DOWN_FRAME_LIMIT);
+    final Mcv2Pacer.Rung expectedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1, FAST);
+    final Mcv2Pacer.Rung to = change.getTo();
+    assertEquals(expectedTo, to);
+
+    final boolean down = change.isDown();
+    assertTrue(down);
+
+    for (int frameNumber = 0; frameNumber < 500; frameNumber++) {
+      final Mcv2Pacer.@Nullable Change busy = clock.frame(15);
+      assertNull(busy);
+    }
+
+    for (int frameNumber = 0; frameNumber < 100; frameNumber++) {
+      final Mcv2Pacer.@Nullable Change quiet = clock.frame(QUIET_ENCODING_MILLISECONDS);
+      assertNull(quiet);
+    }
+
+    for (int frameNumber = 0; frameNumber < 3100; frameNumber++) {
+      final Mcv2Pacer.@Nullable Change keyframe = clock.frame(QUIET_ENCODING_MILLISECONDS, Mcv2FrameKind.KEYFRAME);
+      assertNull(keyframe);
+    }
+
+    final long resumed = clock.now + FRAME_50;
+    final Mcv2Pacer.Change climbed = clock.until(QUIET_ENCODING_MILLISECONDS, 2000);
+    final Mcv2Pacer.Rung expectedClimbedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1, LIVE);
+    final Mcv2Pacer.Rung climbedTo = climbed.getTo();
+    assertEquals(expectedClimbedTo, climbedTo);
+
+    final boolean climbedDown = climbed.isDown();
+    assertFalse(climbedDown);
+
+    final long expectedClimbTime = resumed + 250 * FRAME_50;
+    final long climbTime = clock.now;
+    assertEquals(expectedClimbTime, climbTime);
+  }
+
+  @Test
+  void shouldKeepThePeakAcrossAStepDownAfterALongHold() {
+    /*
+     * a long quiet hold advances the peak buckets before a busy stretch forces a step down; the step must keep the busy
+     * peak for the new rung's whole window
+     */
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL), List.of(LIVE, FAST), Mcv2Pacer.Floor.DITHERED_MAPS);
+    final Exact clock = new Exact(pacer, FRAME_50, 0);
+    for (int frameNumber = 0; frameNumber < 3050; frameNumber++) {
+      final Mcv2Pacer.@Nullable Change quiet = clock.frame(10);
+      assertNull(quiet);
+    }
+
+    final Mcv2Pacer.Change change = clock.until(BUSY_ENCODING_MILLISECONDS, STEP_DOWN_FRAME_LIMIT);
+    final long stepped = clock.now;
+    final Mcv2Pacer.Rung expectedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1, FAST);
+    final Mcv2Pacer.Rung to = change.getTo();
+    assertEquals(expectedTo, to);
+
+    final boolean down = change.isDown();
+    assertTrue(down);
+
+    final Mcv2Pacer.Change climbed = clock.until(QUIET_ENCODING_MILLISECONDS, 5000);
+    final Mcv2Pacer.Rung expectedClimbedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 1, LIVE);
+    final Mcv2Pacer.Rung climbedTo = climbed.getTo();
+    assertEquals(expectedClimbedTo, climbedTo);
+
+    final boolean climbedDown = climbed.isDown();
+    assertFalse(climbedDown);
+
+    final long expectedClimbTime = stepped + 3251 * FRAME_50;
+    final long climbTime = clock.now;
+    assertEquals(expectedClimbTime, climbTime);
+  }
+
+  @Test
+  void shouldPredictABiggerSizeFromThePeakPerPixel() {
+    /*
+     * after climbing to a bigger size, the kept peak still represents cost per weighted pixel; it must keep a faster
+     * rung out until the earlier load leaves the window
+     */
+    final Mcv2Pacer pacer = new Mcv2Pacer(List.of(FULL, SMALL));
+    final Driver driver = new Driver(pacer, WINDOW_VIDEO_FRAMES_PER_SECOND, 0);
+    final Mcv2Pacer.Change change = driver.play(STRETCH_SECONDS, BUSY_FULL_ENCODING_MILLISECONDS);
+    assertNotNull(change);
+
+    final Mcv2Pacer.Rung expectedTo = Mcv2Pacer.Rung.of(SMALL_WIDTH, SMALL_HEIGHT, 3);
+    final Mcv2Pacer.Rung to = change.getTo();
+    assertEquals(expectedTo, to);
+
+    final boolean down = change.isDown();
+    assertTrue(down);
+
+    final int changeCount = driver.changes.size();
+    assertEquals(1, changeCount);
+
+    final Mcv2Pacer.Change bigger = driver.play(51.28, 60);
+    assertNotNull(bigger);
+
+    final Mcv2Pacer.Rung expectedBiggerTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 3);
+    final Mcv2Pacer.Rung biggerTo = bigger.getTo();
+    assertEquals(expectedBiggerTo, biggerTo);
+
+    final boolean biggerDown = bigger.isDown();
+    assertFalse(biggerDown);
+
+    final int biggerChangeCount = driver.changes.size();
+    assertEquals(2, biggerChangeCount);
+
+    final Mcv2Pacer.Change quiet = driver.play(55, 40);
+    assertNull(quiet);
+
+    final int quietChangeCount = driver.changes.size();
+    assertEquals(2, quietChangeCount);
+
+    final Mcv2Pacer.Change climbed = driver.play(15, 40);
+    assertNotNull(climbed);
+
+    final Mcv2Pacer.Rung expectedClimbedTo = Mcv2Pacer.Rung.of(FULL_WIDTH, FULL_HEIGHT, 2);
+    final Mcv2Pacer.Rung climbedTo = climbed.getTo();
+    assertEquals(expectedClimbedTo, climbedTo);
+
+    final boolean climbedDown = climbed.isDown();
+    assertFalse(climbedDown);
+
+    final int climbedChangeCount = driver.changes.size();
+    assertEquals(3, climbedChangeCount);
+  }
+
   private static final class Driver {
 
     private final Mcv2Pacer pacer;
@@ -1304,13 +1575,17 @@ final class Mcv2PacerTest {
     }
 
     Mcv2Pacer.@Nullable Change frame(final double milliseconds) {
+      return this.frame(milliseconds, Mcv2FrameKind.PREDICTED);
+    }
+
+    Mcv2Pacer.@Nullable Change frame(final double milliseconds, final Mcv2FrameKind kind) {
       this.now += this.interval;
       final Mcv2Pacer.@Nullable Change tried = this.pacer.arrive(this.now).orElse(null);
       if (tried != null) {
         return tried;
       }
 
-      return this.pacer.isEncoded() ? this.pacer.reportEncodedFrame(milliseconds, Mcv2FrameKind.PREDICTED, this.now).orElse(null) : null;
+      return this.pacer.isEncoded() ? this.pacer.reportEncodedFrame(milliseconds, kind, this.now).orElse(null) : null;
     }
 
     Mcv2Pacer.Change until(final double milliseconds, final int limit) {

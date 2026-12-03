@@ -1972,7 +1972,7 @@ final class Mcv2ResultTest {
 
     // the load drops: back to the size it was asked for, once the top rung may be tried again
     fullNanoseconds.set(TimeUnit.MILLISECONDS.toNanos(4));
-    this.play(result, clock, encoder, Images.solid(64, 32, FRAME_COLOR), 60 * 30);
+    this.play(result, clock, encoder, Images.solid(64, 32, FRAME_COLOR), 60 * 70);
 
     final Mcv2Pacer.Rung expectedFullRung = Mcv2Pacer.Rung.of(64, 32, 1);
     final Mcv2Pacer.Rung fullRung = result.getRung().orElseThrow();
@@ -3568,7 +3568,7 @@ final class Mcv2ResultTest {
     verify(made.getFirst(), Mockito.atLeast(150)).encode(any(), anyInt(), anyInt(), anyLong());
 
     encodeNanoseconds.set(TimeUnit.MILLISECONDS.toNanos(5));
-    this.playSwitching(result, clock, encoder, frame, 30 * 60);
+    this.playSwitching(result, clock, encoder, frame, 70 * 60);
     final int changeCountAfterClimb = changes.size();
     assertEquals(2, changeCountAfterClimb);
 
@@ -3663,7 +3663,7 @@ final class Mcv2ResultTest {
       encodeNanoseconds.set(TimeUnit.MILLISECONDS.toNanos(25));
       this.play(result, clock, encoder, frame, ADAPTATION_FRAMES);
       encodeNanoseconds.set(TimeUnit.MILLISECONDS.toNanos(5));
-      this.play(result, clock, encoder, frame, 20 * 60);
+      this.play(result, clock, encoder, frame, 70 * 60);
       final List<Level> expectedLevels = List.of(Level.WARN, Level.DEBUG);
       final List<Level> levels = logs.getEvents().stream().map(LogCapture.RecordedEvent::getLevel).toList();
       assertEquals(expectedLevels, levels);
