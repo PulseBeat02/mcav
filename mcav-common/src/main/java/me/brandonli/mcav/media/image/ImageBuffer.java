@@ -183,7 +183,8 @@ public interface ImageBuffer extends Image {
 
   /**
    * Creates an image from packed ARGB pixels, one integer per pixel laid out row by row. The alpha channel is
-   * discarded. Dimensions must be positive and the resulting packed BGR representation must fit within
+   * discarded; use {@link MatImageBuffer#readBgra(FileSource)} to read a file while keeping its alpha channel.
+   * Dimensions must be positive and the resulting packed BGR representation must fit within
    * {@link Integer#MAX_VALUE} bytes, even though the supplied pixels are integers.
    *
    * @param data   the pixels, exactly {@code width * height} integers

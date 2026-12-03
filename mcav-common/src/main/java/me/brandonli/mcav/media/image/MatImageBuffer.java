@@ -195,11 +195,53 @@ public final class MatImageBuffer implements ImageBuffer {
   private static Mat readFile(final Path path) {
     DeclaredImageSize.checkFile(path);
 
-    final Mat decoded = decodeFile(path);
+    final Mat decoded = decodeFile(path, opencv_imgcodecs.IMREAD_COLOR);
     final boolean empty = decoded.empty();
     Preconditions.checkArgument(!empty, UNSUPPORTED_FILE_MESSAGE, path);
 
     return toContinuousBgr(decoded);
+  }
+
+  /**
+   * Decodes an image file into an 8-bit BGRA matrix. Unlike {@link ImageBuffer}, the result keeps the alpha
+   * channel; images without alpha receive an opaque alpha channel. Sixteen-bit samples are scaled by 1/257.
+   * The caller owns the returned matrix and must release it with {@link Mat#release()}.
+   *
+   * @param source the image file
+   * @return the caller-owned 8-bit BGRA matrix
+   * @throws IllegalArgumentException if the file does not exist or is not a supported image format, or its header
+   *                                  declares more pixels than the system property {@code mcav.image.maximum_pixels} allows
+   * @throws NullPointerException     if {@code source} is null
+   * @since 1.0.0
+   */
+  public static Mat readBgra(final FileSource source) {
+    Preconditions.checkNotNull(source, "Source must not be null!");
+
+    final Path path = source.getPath();
+    DeclaredImageSize.checkFile(path);
+
+    final Mat decoded = decodeFile(path, opencv_imgcodecs.IMREAD_UNCHANGED);
+    final boolean empty = decoded.empty();
+    Preconditions.checkArgument(!empty, UNSUPPORTED_FILE_MESSAGE, path);
+
+    final int channels = decoded.channels();
+    if (channels == BGRA_CHANNELS) {
+      return toEightBitBgra(decoded);
+    }
+
+    final Mat converted = toContinuousBgr(decoded);
+    opencv_imgproc.cvtColor(converted, converted, opencv_imgproc.COLOR_BGR2BGRA);
+
+    return converted;
+  }
+
+  private static Mat toEightBitBgra(final Mat source) {
+    final Mat converted = toEightBit(source);
+    if (!converted.equals(source)) {
+      source.release();
+    }
+
+    return converted;
   }
 
   private static Mat decodeBytes(final Mat encoded) {
@@ -211,10 +253,10 @@ public final class MatImageBuffer implements ImageBuffer {
     }
   }
 
-  private static Mat decodeFile(final Path path) {
+  private static Mat decodeFile(final Path path, final int flags) {
     final String raw = path.toString();
     try {
-      return opencv_imgcodecs.imread(raw, opencv_imgcodecs.IMREAD_COLOR);
+      return opencv_imgcodecs.imread(raw, flags);
     } catch (final RuntimeException exception) {
       // OpenCV raises an error for some images instead of returning an empty matrix, such as a side over its own limit
       final String message = UNSUPPORTED_FILE_MESSAGE.formatted(path);
