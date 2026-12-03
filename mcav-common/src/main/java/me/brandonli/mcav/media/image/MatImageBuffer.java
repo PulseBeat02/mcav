@@ -236,9 +236,15 @@ public final class MatImageBuffer implements ImageBuffer {
   }
 
   private static Mat toEightBitBgra(final Mat source) {
+    return toEightBitBgra(source, Mat::release);
+  }
+
+  // test seam for the mutant that skips the release of the source after its eight-bit copy, which only leaks native memory
+  @VisibleForTesting
+  static Mat toEightBitBgra(final Mat source, final Consumer<Mat> release) {
     final Mat converted = toEightBit(source);
     if (!converted.equals(source)) {
-      source.release();
+      release.accept(source);
     }
 
     return converted;

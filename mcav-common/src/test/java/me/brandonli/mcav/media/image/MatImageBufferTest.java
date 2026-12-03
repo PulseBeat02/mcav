@@ -693,6 +693,33 @@ final class MatImageBufferTest {
   }
 
   @Test
+  void shouldReleaseTheSourceOfAConvertedBgraMat() {
+    final Mat source = new Mat(1, 1, opencv_core.CV_16UC4);
+    final List<Mat> released = new ArrayList<>();
+    final Mat bgra = MatImageBuffer.toEightBitBgra(source, released::add);
+    final int count = released.size();
+    assertEquals(1, count);
+
+    final Mat releasedSource = released.getFirst();
+    assertSame(source, releasedSource, "the source is released after its eight-bit copy");
+    assertNotSame(source, bgra, "the returned matrix is the eight-bit copy");
+
+    bgra.release();
+    source.release();
+  }
+
+  @Test
+  void shouldReleaseNothingOfAnEightBitBgraMat() {
+    final Mat source = new Mat(1, 1, opencv_core.CV_8UC4);
+    final List<Mat> released = new ArrayList<>();
+    final Mat bgra = MatImageBuffer.toEightBitBgra(source, released::add);
+    assertEquals(List.of(), released, "an eight-bit BGRA matrix needs no copy or release");
+
+    bgra.release();
+    source.release();
+  }
+
+  @Test
   void shouldNoticeWhenTheMatPointsAtOtherPixels() {
     try (final ImageBuffer image = Images.solid(SMALL_IMAGE_SIZE, SMALL_IMAGE_SIZE, BLACK)) {
       final MatImageBuffer buffer = (MatImageBuffer) image;
