@@ -60,7 +60,8 @@ final class VlcPlaybackProbe {
   public static void main(final String[] arguments) throws IOException, InterruptedException {
     final Path folder = Path.of(arguments[0]);
     final Path video = Path.of(arguments[1]);
-    startWatchdog();
+    final Thread mainThread = Thread.currentThread();
+    startWatchdog(mainThread);
     final VlcInstaller installer = VlcInstaller.create(folder);
     final VlcInstallationKit kit = new VlcInstallationKit(installer, DownloadedVlc.createDiscovery(), new VlcLoadState());
     final Optional<Path> loaded = kit.start();
@@ -103,12 +104,15 @@ final class VlcPlaybackProbe {
     System.exit(SUCCESS_EXIT_CODE);
   }
 
-  private static void startWatchdog() {
-    final Thread watchdog = Thread.ofPlatform().daemon().name("vlc-probe-watchdog").unstarted(VlcPlaybackProbe::reportIfStuck);
+  private static void startWatchdog(final Thread mainThread) {
+    final Thread watchdog = Thread.ofPlatform()
+      .daemon()
+      .name("vlc-probe-watchdog")
+      .unstarted(() -> reportIfStuck(mainThread));
     watchdog.start();
   }
 
-  private static void reportIfStuck() {
+  private static void reportIfStuck(final Thread mainThread) {
     try {
       Thread.sleep(STUCK_TIMEOUT.toMillis());
     } catch (final InterruptedException exception) {
@@ -119,18 +123,31 @@ final class VlcPlaybackProbe {
     }
 
     final long stuckMinutes = STUCK_TIMEOUT.toMinutes();
-    System.out.println("probe stuck after %s minutes; its threads:".formatted(stuckMinutes));
-    for (final Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+    System.err.println("probe stuck after %s minutes; its threads:".formatted(stuckMinutes));
+    final StackTraceElement[] mainStack = mainThread.getStackTrace();
+    printStack(mainThread, mainStack);
+    final Map<Thread, StackTraceElement[]> stacks = Thread.getAllStackTraces();
+    for (final Map.Entry<Thread, StackTraceElement[]> entry : stacks.entrySet()) {
       final Thread thread = entry.getKey();
-      final String name = thread.getName();
-      final Thread.State state = thread.getState();
-      System.out.println("thread %s %s".formatted(name, state));
-      for (final StackTraceElement element : entry.getValue()) {
-        System.out.println("    at %s".formatted(element));
+      if (thread.equals(mainThread)) {
+        continue;
       }
+      final StackTraceElement[] stack = entry.getValue();
+      printStack(thread, stack);
     }
 
-    System.exit(STUCK_EXIT_CODE);
+    // Unlike System.exit, halt runs no shutdown hook and does not wait for the shutdown lock of a stuck exit.
+    final Runtime runtime = Runtime.getRuntime();
+    runtime.halt(STUCK_EXIT_CODE);
+  }
+
+  private static void printStack(final Thread thread, final StackTraceElement[] stack) {
+    final String name = thread.getName();
+    final Thread.State state = thread.getState();
+    System.err.println("thread %s %s".formatted(name, state));
+    for (final StackTraceElement element : stack) {
+      System.err.println("    at %s".formatted(element));
+    }
   }
 
   private static boolean countFrame(final AtomicInteger frames) {
