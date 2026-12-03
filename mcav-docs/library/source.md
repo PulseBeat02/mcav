@@ -27,8 +27,8 @@ Resolve a `UriSource` that points at a web page rather than a media file, such a
 ## Detecting sources
 
 To turn text entered by a user into a source, use the `SourceDetectionHelper`. It recognizes paths of existing regular
-files, URLs, device numbers, and FFmpeg inputs written as `format||input`, such as `dshow||video=OBS Virtual Camera`,
-and returns an empty `Optional` for any other input:
+files, `http`, `https` and `rtsp` URLs with a host, device numbers, and FFmpeg inputs written as `format||input`, such
+as `dshow||video=OBS Virtual Camera`, and returns an empty `Optional` for any other input:
 
 ```java
   public Optional<Source> parseUserInput(final String input) {

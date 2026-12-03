@@ -70,6 +70,15 @@ final class SourceDetectionHelperTest {
   }
 
   @Test
+  void shouldNotDetectAUrlOfAnotherScheme() {
+    final SourceDetectionHelper helper = new SourceDetectionHelper();
+    final String resource = "cache://localhost/tmp/feed.mp4";
+    final Optional<Source> detected = helper.detectSource(resource);
+    final boolean missing = detected.isEmpty();
+    assertTrue(missing);
+  }
+
+  @Test
   void shouldDetectUrisDevicesAndFfmpegInputs() {
     final String address = "https://example.com/video.mp4";
     final SourceDetectionHelper helper = new SourceDetectionHelper();

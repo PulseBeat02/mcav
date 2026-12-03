@@ -26,7 +26,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import me.brandonli.mcav.media.source.device.DeviceSource;
 import me.brandonli.mcav.media.source.ffmpeg.FfmpegDirectSource;
 import me.brandonli.mcav.media.source.file.FileSource;
@@ -36,6 +38,8 @@ import org.junit.jupiter.api.Tag;
 // Fuzzes source detection: it never throws, and each detected source is what its detector promises.
 @Tag("fuzz")
 final class SourceDetectionFuzzTest {
+
+  private static final Set<String> NETWORK_SCHEMES = Set.of("http", "https", "rtsp");
 
   private final SourceDetectionHelper helper = new SourceDetectionHelper();
 
@@ -78,6 +82,10 @@ final class SourceDetectionFuzzTest {
         final URI address = uri.getUri();
         final boolean complete = address.getScheme() != null && address.getHost() != null;
         assertTrue(complete, () -> "a URL without a scheme or a host from '%s'".formatted(resource));
+
+        final String scheme = address.getScheme();
+        final boolean network = scheme != null && NETWORK_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT));
+        assertTrue(network, () -> "a URL whose scheme is not http, https or rtsp from '%s'".formatted(resource));
 
         final String text = address.toString();
         assertEquals(resource, text, "a URL is the text that was written");

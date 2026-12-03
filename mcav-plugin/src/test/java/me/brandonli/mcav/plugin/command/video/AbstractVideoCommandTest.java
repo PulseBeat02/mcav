@@ -148,6 +148,9 @@ final class AbstractVideoCommandTest {
 
   private static final String PLAYBACK_FAILURE_NOTICE = "An error occurred while playing the video. The console has the details!";
 
+  private static final String UNRECOGNIZED_SOURCE_REASON =
+    "Video %s is not a file on the server, a URL, a device index or an FFmpeg input!";
+
   private static final String FATAL_FAILURE_MESSAGE = "fatal sentinel!";
 
   private static final String ERROR_LEVEL = "ERROR";
@@ -847,7 +850,24 @@ final class AbstractVideoCommandTest {
     final String source = this.folder.toString();
     this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, source, "");
 
-    final String reason = "Video %s is not a file on the server, a URL, a device index or an FFmpeg input!".formatted(source);
+    final String reason = UNRECOGNIZED_SOURCE_REASON.formatted(source);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.manager, never()).clearCurrentVideo();
+
+    final boolean noDisplay = this.command.resolutions.isEmpty();
+    assertTrue(noDisplay);
+    verify(this.player, never()).start(any());
+    verify(this.player, never()).start(any(), any());
+    this.assertNotStarting();
+  }
+
+  @Test
+  void shouldRefuseAUrlOfAnotherScheme() {
+    final String source = "cache://localhost/tmp/feed.mp4";
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, source, "");
+
+    final String reason = UNRECOGNIZED_SOURCE_REASON.formatted(source);
     final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
     this.assertSenderReceived(unavailable);
     verify(this.manager, never()).clearCurrentVideo();

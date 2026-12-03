@@ -103,6 +103,8 @@ public final class SourceUtils {
     "tiff"
   );
 
+  private static final Set<String> NETWORK_SCHEMES = Set.of("http", "https", "rtsp");
+
   private SourceUtils() {
     final String message = "Utility class cannot be instantiated!";
     throw new UnsupportedOperationException(message);
@@ -139,7 +141,8 @@ public final class SourceUtils {
   }
 
   /**
-   * Returns whether a string is a URL with both a scheme and a host, such as {@code https://example.com/a.mp4}.
+   * Returns whether a string is an {@code http}, {@code https} or {@code rtsp} URL with a host, the scheme in any case,
+   * such as {@code https://example.com/a.mp4}.
    *
    * @param raw the string
    * @return true if the string is such a URL
@@ -153,7 +156,7 @@ public final class SourceUtils {
       final URI uri = URI.create(raw);
       final String scheme = uri.getScheme();
       final String host = uri.getHost();
-      return scheme != null && host != null;
+      return scheme != null && host != null && NETWORK_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT));
     } catch (final IllegalArgumentException exception) {
       return false;
     }

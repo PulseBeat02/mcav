@@ -133,6 +133,27 @@ final class SourceUtilsTest {
     assertThrows(NullPointerException.class, () -> SourceUtils.isUri(null));
   }
 
+  @Test
+  void shouldAcceptOnlyHttpHttpsAndRtspUris() {
+    final boolean file = SourceUtils.isUri("file://localhost/tmp/feed.mp4");
+    assertFalse(file);
+
+    final boolean cache = SourceUtils.isUri("cache://localhost/tmp/feed.mp4");
+    assertFalse(cache);
+
+    final boolean capture = SourceUtils.isUri("v4l2://localhost/dev/video0");
+    assertFalse(capture);
+
+    final boolean upperCaseFile = SourceUtils.isUri("FILE://localhost/tmp/feed.mp4");
+    assertFalse(upperCaseFile);
+
+    final boolean upperCaseHttps = SourceUtils.isUri("HTTPS://example.com/video");
+    assertTrue(upperCaseHttps);
+
+    final boolean missingHost = SourceUtils.isUri("https:///clip.mp4");
+    assertFalse(missingHost);
+  }
+
   @ParameterizedTest
   @ValueSource(
     strings = {

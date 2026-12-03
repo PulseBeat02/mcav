@@ -23,7 +23,7 @@ import me.brandonli.mcav.media.source.SourceDetector;
 import me.brandonli.mcav.utils.SourceUtils;
 
 /**
- * Detects URIs with a scheme and a host.
+ * Detects {@code http}, {@code https} and {@code rtsp} URIs with a host, the scheme in any case.
  *
  * <p>This class is stateless and thread-safe.
  *
@@ -41,7 +41,7 @@ public final class UriSourceDetector implements SourceDetector<UriSource> {
   public UriSourceDetector() {}
 
   /**
-   * Returns whether the string parses as a URI with a scheme and a host.
+   * Returns whether the string parses as an {@code http}, {@code https} or {@code rtsp} URI with a host.
    *
    * @param resource the string entered by a user
    * @return true if {@link #createSource(String)} can create a source from it
