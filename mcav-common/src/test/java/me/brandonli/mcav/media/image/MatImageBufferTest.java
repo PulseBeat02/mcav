@@ -392,6 +392,26 @@ final class MatImageBufferTest {
   }
 
   @Test
+  void shouldRefuseToReadBgraFromAnImageThatDeclaresMorePixelsThanTheLimit() throws IOException {
+    final BufferedImage source = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+    final byte[] png = Images.encode(source, ENCODED_FORMAT);
+    final Path file = this.directory.resolve(RGB_FILE_NAME);
+    Files.write(file, png);
+    final String expected = "Image size 16x16 exceeds the limit of 255 pixels that the system property mcav.image.maximum_pixels sets!";
+    final String previous = System.getProperty(DeclaredImageSize.MAXIMUM_PIXELS_PROPERTY);
+    System.setProperty(DeclaredImageSize.MAXIMUM_PIXELS_PROPERTY, "255");
+    try {
+      final IllegalArgumentException fromFile = assertThrowsWhileOpening(IllegalArgumentException.class, () ->
+        MatImageBuffer.readBgra(FileSource.path(file))
+      );
+      final String fileMessage = fromFile.getMessage();
+      assertEquals(expected, fileMessage);
+    } finally {
+      restoreMaximumPixels(previous);
+    }
+  }
+
+  @Test
   void shouldRefuseAnImageThatDeclaresMorePixelsThanTheLimitBeforeDecodingIt() throws IOException {
     final BufferedImage source = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
     final byte[] png = Images.encode(source, ENCODED_FORMAT);
