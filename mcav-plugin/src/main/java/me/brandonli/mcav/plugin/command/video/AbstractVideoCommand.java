@@ -55,6 +55,7 @@ import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.media.source.Source;
 import me.brandonli.mcav.media.source.SourceDetectionHelper;
 import me.brandonli.mcav.media.source.device.DeviceSource;
+import me.brandonli.mcav.media.source.device.DeviceSourceDetector;
 import me.brandonli.mcav.media.source.ffmpeg.FfmpegDirectSource;
 import me.brandonli.mcav.media.source.ffmpeg.FfmpegDirectSourceDetector;
 import me.brandonli.mcav.media.source.file.FileSource;
@@ -109,6 +110,7 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
   private static final Logger LOGGER = LoggerFactory.getLogger(AbstractVideoCommand.class);
 
   private static final FfmpegDirectSourceDetector RAW_INPUTS = new FfmpegDirectSourceDetector();
+  private static final DeviceSourceDetector DEVICE_NUMBERS = new DeviceSourceDetector();
 
   private static final String HTTP_SCHEME = "http";
   private static final String HTTPS_SCHEME = "https";
@@ -460,6 +462,11 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
   // DEVICE players and raw FFmpeg inputs (format||input) can open the server's cameras and microphones
   private @Nullable Component findDeviceProblem(final CommandSender sender, final PlayerArgument playerType, final String mrl) {
     final boolean isDevice = playerType == PlayerArgument.DEVICE;
+    if (!isDevice && DEVICE_NUMBERS.isDetectedSource(mrl)) {
+      final String reason = "Device number %s plays only with the DEVICE player!".formatted(mrl);
+      return Message.VIDEO_UNAVAILABLE.build(reason);
+    }
+
     if (!isDevice && !RAW_INPUTS.isDetectedSource(mrl)) {
       return null;
     }

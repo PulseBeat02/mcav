@@ -127,7 +127,7 @@ final class AbstractVideoCommandTest {
   private static final int VIDEO_WIDTH = 640;
   private static final int VIDEO_HEIGHT = 360;
 
-  private static final String MRL = "0";
+  private static final String MRL = "https://example.com/videos/clip.mp4";
   private static final String DEVICE_MRL = "2";
   private static final String DEVICE_NAME = "camera";
 
@@ -459,6 +459,19 @@ final class AbstractVideoCommandTest {
     this.play(PlayerArgument.DEVICE, AudioArgument.NONE, DEVICE_MRL, "");
 
     this.assertSenderReceived(Message.DEVICE_UNLISTED.build(DEVICE_MRL));
+    this.assertNotStarting();
+    this.videoPlayers.verifyNoInteractions();
+  }
+
+  @Test
+  void shouldRefuseADeviceNumberForAPlayerOtherThanDevice() {
+    when(this.sender.hasPermission(CaptureDevices.PERMISSION)).thenReturn(true);
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, DEVICE_MRL, "");
+    this.play(PlayerArgument.VLC, AudioArgument.NONE, DEVICE_MRL, "");
+
+    final String reason = "Device number %s plays only with the DEVICE player!".formatted(DEVICE_MRL);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable, unavailable);
     this.assertNotStarting();
     this.videoPlayers.verifyNoInteractions();
   }
