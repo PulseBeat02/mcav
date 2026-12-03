@@ -68,8 +68,8 @@ final class SourceDetectionFuzzTest {
       }
       case final FileSource file -> {
         final Path path = file.getPath();
-        final boolean exists = Files.exists(path);
-        assertTrue(exists, () -> "a file that does not exist from '%s'".formatted(resource));
+        final boolean regular = Files.isRegularFile(path);
+        assertTrue(regular, () -> "a file that is not a regular file from '%s'".formatted(resource));
 
         final Path written = Path.of(resource);
         assertEquals(written, path, "a file is the path that was written");

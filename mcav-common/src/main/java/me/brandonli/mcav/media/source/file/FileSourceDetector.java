@@ -23,7 +23,7 @@ import me.brandonli.mcav.media.source.SourceDetector;
 import me.brandonli.mcav.utils.SourceUtils;
 
 /**
- * Detects paths of existing files or directories. Existence does not establish that a player can decode them.
+ * Detects paths of existing regular files. Existence does not establish that a player can decode them.
  *
  * <p>This class is stateless and thread-safe.
  *
@@ -41,7 +41,7 @@ public final class FileSourceDetector implements SourceDetector<FileSource> {
   public FileSourceDetector() {}
 
   /**
-   * Returns whether the string is a path that exists on disk.
+   * Returns whether the string is the path of an existing regular file.
    *
    * @param resource the string entered by a user
    * @return true if {@link #createSource(String)} can create a source from it
@@ -73,7 +73,7 @@ public final class FileSourceDetector implements SourceDetector<FileSource> {
   }
 
   /**
-   * Returns {@link SourceDetector#HIGH_PRIORITY}, so an existing path wins over a URI reading of the same string.
+   * Returns {@link SourceDetector#HIGH_PRIORITY}, so the path of an existing regular file wins over a URI reading of the same string.
    *
    * @return the priority, higher wins
    * @since 1.0.0

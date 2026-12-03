@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -57,6 +58,8 @@ final class FileSourceTest {
   private static final String EXISTING_FILE_NAME = "exists.mp4";
   private static final String MISSING_FILE_NAME = "missing.mp4";
   private static final String INVALID_PATH = "bad\u0000path";
+
+  private static final String NULL_DEVICE_PATH = "/dev/null";
 
   @TempDir
   private Path directory;
@@ -226,16 +229,23 @@ final class FileSourceTest {
     assertFalse(invalidDetected);
     assertEquals(expected, created);
     assertEquals(SourceDetector.HIGH_PRIORITY, priority);
+
+    final Path device = Path.of(NULL_DEVICE_PATH);
+    assumeTrue(Files.exists(device) && !Files.isRegularFile(device), "The null device must exist and not be a regular file!");
+
+    final String deviceRaw = device.toString();
+    final boolean deviceDetected = detector.isDetectedSource(deviceRaw);
+    assertFalse(deviceDetected);
   }
 
   @Test
-  void shouldDetectExistingDirectories() {
+  void shouldNotDetectDirectories() {
     final FileSourceDetector detector = new FileSourceDetector();
     final String resource = this.directory.toString();
     final boolean detected = detector.isDetectedSource(resource);
     final FileSource created = detector.createSource(resource);
     final FileSource expected = FileSource.path(this.directory);
-    assertTrue(detected);
+    assertFalse(detected);
     assertEquals(expected, created);
   }
 

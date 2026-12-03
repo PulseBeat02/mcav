@@ -190,10 +190,10 @@ public final class SourceUtils {
   }
 
   /**
-   * Returns whether a string is the path of an existing file or directory.
+   * Returns whether a string is the path of an existing regular file; a directory, a device or a pipe is not.
    *
    * @param raw the string
-   * @return true if the path exists
+   * @return true if the string is the path of an existing regular file
    * @throws NullPointerException if {@code raw} is null
    * @since 1.0.0
    */
@@ -202,7 +202,7 @@ public final class SourceUtils {
 
     try {
       final Path path = Path.of(raw);
-      return Files.exists(path);
+      return Files.isRegularFile(path);
     } catch (final InvalidPathException exception) {
       return false;
     }

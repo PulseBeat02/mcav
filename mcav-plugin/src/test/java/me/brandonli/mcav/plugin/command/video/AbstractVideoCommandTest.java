@@ -843,6 +843,23 @@ final class AbstractVideoCommandTest {
   }
 
   @Test
+  void shouldRefuseADirectory() {
+    final String source = this.folder.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, source, "");
+
+    final String reason = "Video %s is not a file on the server, a URL, a device index or an FFmpeg input!".formatted(source);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.manager, never()).clearCurrentVideo();
+
+    final boolean noDisplay = this.command.resolutions.isEmpty();
+    assertTrue(noDisplay);
+    verify(this.player, never()).start(any());
+    verify(this.player, never()).start(any(), any());
+    this.assertNotStarting();
+  }
+
+  @Test
   void shouldRefuseAnEmptySourceWithoutStoppingTheCurrentVideo() {
     this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, "", "");
 

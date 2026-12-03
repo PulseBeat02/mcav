@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.google.gson.Gson;
 import java.io.IOException;
@@ -70,6 +71,8 @@ final class SourceUtilsTest {
   private static final String INVALID_PATH = "bad\u0000path";
   private static final String SCRIPT_FILE_NAME = "yt-dlp";
   private static final String WINDOWS_SCRIPT_FILE_NAME = "yt-dlp.cmd";
+
+  private static final String NULL_DEVICE_PATH = "/dev/null";
 
   private static final String LIVE_URL = "https://example.com/live";
   private static final String INVALID_URL = "http://[";
@@ -183,6 +186,20 @@ final class SourceUtilsTest {
     assertFalse(missing);
     assertFalse(invalid);
     assertThrows(NullPointerException.class, () -> SourceUtils.isPath(null));
+  }
+
+  @Test
+  void shouldRefuseExistingPathsThatAreNoRegularFiles() {
+    final String resource = this.directory.toString();
+    final boolean directoryPath = SourceUtils.isPath(resource);
+    assertFalse(directoryPath);
+
+    final Path device = Path.of(NULL_DEVICE_PATH);
+    assumeTrue(Files.exists(device) && !Files.isRegularFile(device), "The null device must exist and not be a regular file!");
+
+    final String deviceRaw = device.toString();
+    final boolean devicePath = SourceUtils.isPath(deviceRaw);
+    assertFalse(devicePath);
   }
 
   @Test

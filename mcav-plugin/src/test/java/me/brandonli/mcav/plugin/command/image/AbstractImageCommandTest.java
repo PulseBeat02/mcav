@@ -439,6 +439,20 @@ final class AbstractImageCommandTest {
   }
 
   @Test
+  void shouldRefuseADirectory() {
+    final String source = this.folder.toString();
+    this.command.displayImage(_ -> CONFIGURATION, this.sender, LARGE_SCREEN_SIZE, source, null);
+    this.assertNothingShown();
+    verify(this.manager, never()).beginLoad();
+
+    final List<Component> messages = Components.received(this.sender);
+    final String reason = "Image %s is neither a file on the server nor a URL!".formatted(source);
+    final Component unavailable = Message.IMAGE_UNAVAILABLE.build(reason);
+    final List<Component> expected = List.of(unavailable);
+    assertEquals(expected, messages);
+  }
+
+  @Test
   void shouldRejectEmptyQuotedMrlEvenWhenRawQuotesResolveToAnImage() throws IOException {
     final Path imagePath = this.writeImage(LITERAL_QUOTES_FILE_NAME, PNG_FORMAT);
     final FileSource imageSource = FileSource.path(imagePath);

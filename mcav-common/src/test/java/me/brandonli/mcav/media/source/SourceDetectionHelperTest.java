@@ -61,6 +61,15 @@ final class SourceDetectionHelperTest {
   }
 
   @Test
+  void shouldNotDetectADirectory() {
+    final SourceDetectionHelper helper = new SourceDetectionHelper();
+    final String resource = this.directory.toString();
+    final Optional<Source> detected = helper.detectSource(resource);
+    final boolean missing = detected.isEmpty();
+    assertTrue(missing);
+  }
+
+  @Test
   void shouldDetectUrisDevicesAndFfmpegInputs() {
     final String address = "https://example.com/video.mp4";
     final SourceDetectionHelper helper = new SourceDetectionHelper();
