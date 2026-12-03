@@ -49,8 +49,11 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * the first 5 seconds of the video, while a new encoder warms up.
  *
  * <p>It steps back up when a rung above has been predicted to fit in 70 % of its frame time for 5 seconds, to the
- * highest such rung, and keeps off a rung it had to leave for 10 seconds, twice as long each time it leaves that rung
- * again, up to 600 seconds, and 10 seconds again once the rung has held as long as it would next be kept off.
+ * highest such rung. That prediction scales the highest smoothed time of the last 30 to 60 seconds, a window that a
+ * step keeps, so at a steady video rate it steps back up to a rung it left no sooner than 65 seconds later. It also
+ * keeps off a rung it had to leave for 10 seconds, twice as long each time it leaves that rung again, up to 600
+ * seconds, and 10 seconds again once the rung has held as long as it would next be kept off; within the window, only
+ * waits from 80 seconds on hold a rung back longer.
  *
  * <p>From the dithered maps it tries the lowest encoded rung again after 30 seconds, and twice as long after every try
  * that failed, up to 600 seconds, and 30 seconds again once an encoded rung has held as long as the next wait; on the
@@ -86,6 +89,8 @@ public final class Mcv2Pacer {
   private static final double MAXIMUM_BLOCK_SECONDS = 600.0;
   private static final double RETRY_SECONDS = 30.0;
   private static final double MAXIMUM_RETRY_SECONDS = 600.0;
+
+  private static final double PEAK_BUCKET_SECONDS = 30.0;
 
   static final int MINIMUM_SAMPLES = 10;
 
@@ -126,6 +131,10 @@ public final class Mcv2Pacer {
 
   private int samples;
   private double smoothed;
+
+  private double currentPeak;
+  private double previousPeak;
+  private long peakBucket;
 
   private long overSince;
   private long roomSince;
@@ -331,6 +340,8 @@ public final class Mcv2Pacer {
       this.settledSince = now;
     }
 
+    this.trackPeak(now);
+
     if (this.samples < MINIMUM_SAMPLES || now - this.firstArrival < this.toNanoseconds(STARTUP_SECONDS)) {
       return Optional.empty();
     }
@@ -379,6 +390,24 @@ public final class Mcv2Pacer {
 
     final Change change = this.move(above, Direction.UP, this.smoothed, frameMilliseconds);
     return Optional.of(change);
+  }
+
+  private void trackPeak(final long now) {
+    final long bucket = (now - this.settledSince) / this.toNanoseconds(PEAK_BUCKET_SECONDS);
+    if (bucket != this.peakBucket) {
+      this.previousPeak = bucket == this.peakBucket + 1 ? this.currentPeak : 0.0;
+      this.currentPeak = 0.0;
+      this.peakBucket = bucket;
+    }
+
+    final Rung rung = this.getRung();
+    final double perWeightedPixel = this.smoothed / this.weightedPixels(rung);
+    this.currentPeak = Math.max(this.currentPeak, perWeightedPixel);
+  }
+
+  private double weightedPixels(final Rung rung) {
+    final Preset preset = rung.getPreset();
+    return rung.pixels() * preset.getCost();
   }
 
   private @Nullable Change stepDown(final long now, final double frameMilliseconds) {
@@ -447,6 +476,7 @@ public final class Mcv2Pacer {
     this.overSince = NEVER;
     this.roomSince = NEVER;
     this.settledSince = NEVER;
+    this.peakBucket = 0;
     this.arrivals = 0;
     this.samples = 0;
 
@@ -477,12 +507,11 @@ public final class Mcv2Pacer {
   }
 
   private int bestAbove(final long now) {
+    final double peak = Math.max(this.currentPeak, this.previousPeak);
     for (int index = 0; index < this.current; index++) {
       final Rung rung = this.ladder.get(index);
       if (
-        this.isAllowed(rung) &&
-        now >= this.blockedUntil[index] &&
-        this.predictEncodeMilliseconds(index) <= ROOM * this.frameMilliseconds(rung)
+        this.isAllowed(rung) && now >= this.blockedUntil[index] && peak * this.weightedPixels(rung) <= ROOM * this.frameMilliseconds(rung)
       ) {
         return index;
       }
