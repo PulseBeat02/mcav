@@ -329,6 +329,9 @@ jobs:
 
             private static final int ANNOTATIONS_PER_STEP = 10;
 
+            // The runner cuts an annotation message at 4,096 characters; the rest is room for the other lines.
+            private static final int MESSAGE_LIMIT = 3072;
+
             void main() throws IOException {
               final List<Path> files = this.findResultFiles();
               final List<String> annotations = new ArrayList<>();
@@ -390,7 +393,7 @@ jobs:
               final List<String> lines = new ArrayList<>();
               lines.add(testCase.getAttribute(NAME_ATTRIBUTE));
               this.findTestFrame(className, failure).ifPresent(lines::add);
-              lines.add(this.findFirstMessageLine(failure));
+              lines.add(this.findMessage(failure));
               this.findFirstTraceLine(failure, SUPPRESSED_PREFIX).ifPresent(lines::add);
               this.findTopLevelCauseLine(failure).ifPresent(lines::add);
 
@@ -412,10 +415,17 @@ jobs:
                 .findFirst();
             }
 
-            private String findFirstMessageLine(final Element failure) {
+            private String findMessage(final Element failure) {
               final String message = failure.getAttribute(MESSAGE_ATTRIBUTE);
               final String text = message.isBlank() ? failure.getAttribute(TYPE_ATTRIBUTE) : message;
-              return text.lines().findFirst().orElse("");
+              if (text.length() <= MESSAGE_LIMIT) {
+                return text;
+              }
+
+              final String kept = text.substring(0, MESSAGE_LIMIT);
+              final int leftOut = text.length() - MESSAGE_LIMIT;
+              final String note = "%s more characters are left out.".formatted(leftOut);
+              return String.join(LINE_SEPARATOR, kept, note);
             }
 
             private Optional<String> findTopLevelCauseLine(final Element failure) {
