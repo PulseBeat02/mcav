@@ -70,8 +70,8 @@ simple-voice-chat:
 # MCV2 VIDEO CONFIGURATION
 # ======================================================================
 
-# The MCV2 encoder turns video into what the MCV2 resource pack decodes. Every MCV2 screen of the server encodes
-# on one shared set of threads, so the game keeps the rest of the processors.
+# The MCV2 encoder turns video into what the MCV2 resource pack decodes. The MCV2 screens of the server share one
+# set of threads for the parts of an encode that split, and each screen also runs three threads of its own.
 mcv2:
 
   # How many threads the MCV2 encoders share, from 1 to 256, or 0 for half the processors the server may use (at
@@ -252,10 +252,13 @@ server offers only on its loopback address. You choose where a machine's sound p
 
 ## MCV2
 
-`mcv2.encoder-threads` is the one encoder budget every MCV2 screen of the server shares, a video, a browser, a virtual
-machine, a desktop or an image alike; no screen starts threads of its own, and the default, half of the processors the
-server may use, leaves the other half to the game. `mcv2.native` chooses the native encoder kernels MCAV ships, which
-compute exactly what the Java ones do, about twice as fast; the server log says at startup which kernels run and why.
+`mcv2.encoder-threads` is the one encoder budget that every MCV2 screen of the server shares, a video, a browser, a
+virtual machine, a desktop or an image alike: the parts of an encode that split across threads run there. Each screen
+also runs three threads of its own: one that drives its encoder and runs the steps that do not split (with a budget of
+1, the whole encode), one that sends its frames, and one that dithers the picture for players without the mod. The
+default, half of the processors the server may use, leaves the other half to the game and to these threads.
+`mcv2.native` chooses the native encoder kernels MCAV ships, which compute exactly what the Java ones do, about twice as
+fast; the server log says at startup which kernels run and why.
 
 `mcv2.default-codec` is the codec of a wall of maps whose command has no `--codec` flag, see [the codec of a wall of
 maps](commands.md#the-codec-of-a-wall-of-maps). It is `dither` unless you choose `mcv2`.
