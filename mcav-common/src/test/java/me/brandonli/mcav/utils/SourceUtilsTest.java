@@ -154,6 +154,12 @@ final class SourceUtilsTest {
     assertFalse(missingHost);
   }
 
+  @Test
+  void shouldRefuseAUriWithAHostButNoScheme() {
+    final boolean missingScheme = SourceUtils.isUri("//example.com/a.mp4");
+    assertFalse(missingScheme);
+  }
+
   @ParameterizedTest
   @ValueSource(
     strings = {
