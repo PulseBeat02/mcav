@@ -624,6 +624,22 @@ final class FilterChainTest {
   }
 
   @Test
+  void shouldScaleAnOverlayWithoutTheColorOfItsTransparentPixels() throws IOException {
+    final int[] pixels = new int[WIDE_OVERLAY_WIDTH * WIDE_OVERLAY_HEIGHT];
+    Arrays.fill(pixels, 0x0000ff00);
+    for (int row = 0; row < WIDE_OVERLAY_HEIGHT; row++) {
+      Arrays.fill(pixels, row * WIDE_OVERLAY_WIDTH, row * WIDE_OVERLAY_WIDTH + 1_025, OPAQUE | RED);
+    }
+    this.writeArgbOverlay(ALPHA_OVERLAY_NAME, WIDE_OVERLAY_WIDTH, WIDE_OVERLAY_HEIGHT, pixels);
+    try (final ImageBuffer covered = this.picture(513, 1, BLUE)) {
+      this.parse(ALPHA_OVERLAY_FILTER).apply(covered);
+
+      final int edgePixel = covered.getPixels()[512] & RGB_MASK;
+      assertEquals(0x80007f, edgePixel);
+    }
+  }
+
+  @Test
   void shouldReleaseTheDecodedOverlayOnceItsFilterHoldsACopy() {
     try (
       final Scalar red = new Scalar(0.0, 0.0, 255.0, 255.0);
