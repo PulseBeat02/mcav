@@ -629,9 +629,10 @@ final class Mcv2PlayCommandTest {
     final SolidFrames frames = new SolidFrames(FRAME_COUNT, new CountDownLatch(0));
     final List<String> opened = new ArrayList<>();
     this.command.setOpener((video, width, height) -> this.recordOpening(video, width, height, opened, frames));
-    this.command.encode(this.sender, VIDEO_FILE_NAME, STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final List<String> told = this.finish();
-    final List<String> expectedOpened = List.of("clip.mp4 16x16");
+    final List<String> expectedOpened = List.of("%s 16x16".formatted(video));
     assertEquals(expectedOpened, opened);
 
     final int size = told.size();
@@ -640,7 +641,9 @@ final class Mcv2PlayCommandTest {
     final int threads = Pool.shared().getThreads();
 
     final String expected = this.text(
-      Message.MCV2_ENCODE_START.build("clip.mp4 into %s at 16x16 with the default preset, on %s encoder threads".formatted(output, threads))
+      Message.MCV2_ENCODE_START.build(
+        "%s into %s at 16x16 with the default preset, on %s encoder threads".formatted(video, output, threads)
+      )
     );
     final String toldTold = told.getFirst();
     assertEquals(expected, toldTold);
@@ -656,13 +659,21 @@ final class Mcv2PlayCommandTest {
     assertFalse(exists);
 
     this.command.setOpener((_, _, _) -> new SolidFrames(1, new CountDownLatch(0)));
-    this.command.encode(this.sender, NEXT_VIDEO_FILE_NAME, NEXT_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String nextVideo = this.createVideoFile(NEXT_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, nextVideo, NEXT_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     this.finish();
     this.command.cancel(this.sender);
     verify(this.sender).sendMessage(Message.MCV2_ENCODE_NONE.build());
 
     final int secondSize = this.command.read(this.streams.resolve(NEXT_STREAM_FILE_NAME)).size();
     assertEquals(1, secondSize);
+  }
+
+  private String createVideoFile(final String name) throws IOException {
+    final Path path = this.folder.resolve(name);
+    final Path file = Files.createFile(path);
+    final Path absolute = file.toAbsolutePath();
+    return absolute.toString();
   }
 
   private Mcv2FileEncoder.FrameReader recordOpening(
@@ -822,7 +833,8 @@ final class Mcv2PlayCommandTest {
     final Mcv2FileEncoder.FrameReader frames = mock(Mcv2FileEncoder.FrameReader.class);
     when(frames.read(any(byte[].class))).thenReturn(true, false);
     this.command.setOpener((_, _, _) -> frames);
-    this.command.encode(this.sender, VIDEO_FILE_NAME, LIMIT_STREAM_FILE_NAME, dimensions, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LIMIT_STREAM_FILE_NAME, dimensions, Mcv2Profile.DEFAULT);
     this.finish();
 
     final int size = this.command.read(this.streams.resolve(LIMIT_STREAM_FILE_NAME)).size();
@@ -872,9 +884,11 @@ final class Mcv2PlayCommandTest {
     final SolidFrames frames = new SolidFrames(LONG_FRAME_COUNT, release);
     this.command.setOpener((_, _, _) -> frames);
     final Path output = this.streams.resolve(LONG_STREAM_FILE_NAME);
-    this.command.encode(this.sender, LONG_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(LONG_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread thread = this.command.getEncodingThread();
-    this.command.encode(this.sender, OTHER_VIDEO_FILE_NAME, OTHER_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String otherVideo = this.createVideoFile(OTHER_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, otherVideo, OTHER_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     verify(this.sender).sendMessage(Message.MCV2_ENCODE_BUSY.build());
 
     this.command.cancel(this.sender);
@@ -910,7 +924,8 @@ final class Mcv2PlayCommandTest {
     final CountDownLatch cancelled = new CountDownLatch(1);
     final DropsInterrupts frames = new DropsInterrupts(cancelled);
     this.command.setOpener((_, _, _) -> frames);
-    this.command.encode(this.sender, LONG_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(LONG_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread thread = Objects.requireNonNull(this.command.getEncodingThread());
     this.command.cancel(this.sender);
     cancelled.countDown();
@@ -933,7 +948,8 @@ final class Mcv2PlayCommandTest {
     final CountDownLatch cancelled = new CountDownLatch(1);
     final AtomicBoolean dropped = new AtomicBoolean();
     this.command.setOpener((_, _, _) -> this.openDroppingTheInterrupt(cancelled, dropped));
-    this.command.encode(this.sender, LONG_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(LONG_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread thread = Objects.requireNonNull(this.command.getEncodingThread());
     this.command.cancel(this.sender);
     cancelled.countDown();
@@ -971,12 +987,14 @@ final class Mcv2PlayCommandTest {
   void shouldLetANewEncodeWaitUntilACancelledOneHasEnded() throws Exception {
     final CountDownLatch mayClose = new CountDownLatch(1);
     this.command.setOpener((_, _, _) -> new SlowToClose(mayClose));
-    this.command.encode(this.sender, LONG_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(LONG_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread cancelled = Objects.requireNonNull(this.command.getEncodingThread());
     this.command.cancel(this.sender);
     final CountDownLatch released = new CountDownLatch(0);
     this.command.setOpener((_, _, _) -> new SolidFrames(SHORT_FRAME_COUNT, released));
-    this.command.encode(this.sender, AGAIN_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String againVideo = this.createVideoFile(AGAIN_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, againVideo, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     verify(this.sender).sendMessage(Message.MCV2_ENCODE_BUSY.build());
 
     final Thread encoding = this.command.getEncodingThread();
@@ -988,7 +1006,7 @@ final class Mcv2PlayCommandTest {
     final boolean alive = cancelled.isAlive();
     assertFalse(alive);
 
-    this.command.encode(this.sender, AGAIN_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    this.command.encode(this.sender, againVideo, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread again = Objects.requireNonNull(this.command.getEncodingThread());
     again.join(TimeUnit.SECONDS.toMillis(JOIN_TIMEOUT_SECONDS));
 
@@ -1181,7 +1199,8 @@ final class Mcv2PlayCommandTest {
   void shouldStopTheEncodeWhenThePluginStops() throws Exception {
     final SolidFrames frames = new SolidFrames(LONG_FRAME_COUNT, new CountDownLatch(1));
     this.command.setOpener((_, _, _) -> frames);
-    this.command.encode(this.sender, LONG_VIDEO_FILE_NAME, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(LONG_VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, LONG_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
     final Thread thread = Objects.requireNonNull(this.command.getEncodingThread());
     this.command.shutdown();
     thread.join(TimeUnit.SECONDS.toMillis(JOIN_TIMEOUT_SECONDS));
@@ -1231,7 +1250,8 @@ final class Mcv2PlayCommandTest {
     this.runHandedOver();
     verify(this.packs, never()).open(any());
 
-    this.command.encode(this.sender, VIDEO_FILE_NAME, ESCAPING_ENCODE_PATH, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+    final String video = this.createVideoFile(VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, ESCAPING_ENCODE_PATH, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
 
     final Thread encoding = this.command.getEncodingThread();
     assertNull(encoding);
@@ -1259,8 +1279,35 @@ final class Mcv2PlayCommandTest {
   }
 
   @Test
-  void shouldTellTheSenderWhenTheStreamFileNameIsNoPath() throws InterruptedException {
-    this.command.encode(this.sender, VIDEO_FILE_NAME, NUL_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+  void shouldRefuseAVideoInputThatIsNoFile() throws IOException, InterruptedException {
+    final Mcv2PlayCommand.Opener opener = mock(Mcv2PlayCommand.Opener.class);
+    when(opener.open(any(), anyInt(), anyInt())).thenThrow(new IOException("unexpected open!"));
+    this.command.setOpener(opener);
+    final String video = this.folder.toString();
+    this.command.encode(this.sender, video, STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
+
+    final Thread encoding = this.command.getEncodingThread();
+    assertNull(encoding);
+
+    final String reason = "Video %s is not a file on the server!".formatted(video);
+    final String refusal = this.text(Message.MCV2_ENCODE_ERROR.build(reason));
+    final List<String> told = this.finish();
+    final List<String> expected = List.of(refusal);
+    assertEquals(expected, told);
+
+    Mockito.verifyNoInteractions(opener);
+
+    final boolean streamFolderCreated = Files.exists(this.streams);
+    assertFalse(streamFolderCreated);
+
+    final boolean partialOutputCreated = Files.exists(this.streams.resolve(CLIP_PART_FILE_NAME));
+    assertFalse(partialOutputCreated);
+  }
+
+  @Test
+  void shouldTellTheSenderWhenTheStreamFileNameIsNoPath() throws IOException, InterruptedException {
+    final String video = this.createVideoFile(VIDEO_FILE_NAME);
+    this.command.encode(this.sender, video, NUL_STREAM_FILE_NAME, ENCODE_DIMENSIONS, Mcv2Profile.DEFAULT);
 
     this.assertRefusedAsNoPath(NUL_STREAM_FILE_NAME);
   }

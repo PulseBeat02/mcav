@@ -480,7 +480,7 @@ They have no sound. Stream files live in the plugin's `mcv2` folder; a name that
 | Permission                                | `mcav.command.mcv2.encode`                                                                             |
 | Description                               | Encodes a video file into a stream file ahead of time, on the encoder threads every MCV2 screen shares, telling you the progress every thirty seconds. One encode runs at a time |
 | Arguments                                 |                                                                                                        |
-| &nbsp;&nbsp;&nbsp;&nbsp;`file`            | The video file on the server                                                                           |
+| &nbsp;&nbsp;&nbsp;&nbsp;`file`            | The video file on the server, a regular file; a directory or a device is refused                       |
 | &nbsp;&nbsp;&nbsp;&nbsp;`output`          | The stream file to write in the plugin's `mcv2` folder; an existing one is replaced when the encode ends |
 | &nbsp;&nbsp;&nbsp;&nbsp;`resolution`      | The video size in `<width>x<height>` format (example, 1280x720)                                        |
 | &nbsp;&nbsp;&nbsp;&nbsp;`preset`          | The encoder preset, usually `DEFAULT`, the best picture for its bandwidth; `FAST` is faster |

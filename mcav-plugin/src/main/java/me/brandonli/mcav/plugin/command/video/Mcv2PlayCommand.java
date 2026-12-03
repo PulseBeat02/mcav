@@ -56,6 +56,7 @@ import me.brandonli.mcav.plugin.listener.OnlinePlayers;
 import me.brandonli.mcav.plugin.locale.Message;
 import me.brandonli.mcav.plugin.utils.ArgumentUtils;
 import me.brandonli.mcav.plugin.utils.TaskUtils;
+import me.brandonli.mcav.utils.SourceUtils;
 import me.brandonli.mcav.utils.immutable.Pair;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -412,12 +413,22 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   }
 
   private @Nullable Path resolveVideoFile(final CommandSender sender, final String file) {
+    final Path path;
     try {
-      return Path.of(file);
+      path = Path.of(file);
     } catch (final InvalidPathException exception) {
       this.reportFailure(sender, exception);
       return null;
     }
+
+    if (!SourceUtils.isPath(file)) {
+      final String reason = "Video %s is not a file on the server!".formatted(file);
+      final Component message = Message.MCV2_ENCODE_ERROR.build(reason);
+      sender.sendMessage(message);
+      return null;
+    }
+
+    return path;
   }
 
   private @Nullable Path resolveStreamFile(final CommandSender sender, final String output) {
