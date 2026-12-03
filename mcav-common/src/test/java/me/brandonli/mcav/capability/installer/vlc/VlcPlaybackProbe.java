@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import me.brandonli.mcav.media.Polling;
@@ -35,6 +36,7 @@ import me.brandonli.mcav.media.player.pipeline.step.AudioPipelineStep;
 import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.media.source.Source;
 import me.brandonli.mcav.media.source.file.FileSource;
+import me.brandonli.mcav.testing.OpenCvNatives;
 import uk.co.caprica.vlcj.binding.lib.LibVlc;
 
 // The second half of VlcReleaseTest, in a JVM of its own because libvlc loads only once per JVM and other tests load the system's VLC.
@@ -68,6 +70,13 @@ final class VlcPlaybackProbe {
     final String version = LibVlc.libvlc_get_version();
     final Path loadedFrom = loaded.orElseThrow();
     System.out.println("libvlc %s loaded from %s".formatted(version, loadedFrom));
+
+    System.out.println("step: loading the image natives");
+    final long loadStart = System.nanoTime();
+    OpenCvNatives.load();
+    final long loadNanoseconds = System.nanoTime() - loadStart;
+    final long loadMilliseconds = TimeUnit.NANOSECONDS.toMillis(loadNanoseconds);
+    System.out.println("step: image natives loaded in %s ms".formatted(loadMilliseconds));
 
     final AtomicInteger frames = new AtomicInteger();
     final AtomicLong audioBytes = new AtomicLong();
