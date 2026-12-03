@@ -815,6 +815,7 @@ uniform sampler2D MainSampler;
 uniform sampler2D MainDepthSampler;
 uniform sampler2D PictureSampler;
 uniform sampler2D StateSampler;
+uniform sampler2D KeyPagesSampler;
 uniform sampler2D PagesSampler;
 uniform sampler2D StatusSampler;
 uniform sampler2D ViewSampler;
@@ -849,7 +850,10 @@ void main() {
         int square = (pixel.x - MCV2_VIDEO_WIDTH - 8) / 24;
         if ((pixel.x - MCV2_VIDEO_WIDTH - 8) % 24 < 20 && debugRow < 20) {
             if (square < MCV2_PAGE_SLOTS) {
-                bool valid = mcv2ByteFromChannel(texelFetch(PagesSampler, ivec2(square * 4, 0), 0).x) == 1u;
+                vec4 page = (square < MCV2_KEY_SLOTS)
+                    ? texelFetch(KeyPagesSampler, ivec2(square * 4, 0), 0)
+                    : texelFetch(PagesSampler, ivec2((square - MCV2_KEY_SLOTS) * 4, 0), 0);
+                bool valid = mcv2ByteFromChannel(page.x) == 1u;
                 fragColor = valid ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
                 return;
             }

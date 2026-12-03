@@ -17,6 +17,10 @@
       "width": @PAGES_WIDTH@,
       "height": 1
     },
+    "mcav:mcv2_key_pages_@S@": {
+      "width": @PAGES_WIDTH@,
+      "height": 1
+    },
     "mcav:mcv2_status_@S@": {
       "width": 4,
       "height": 1
@@ -89,7 +93,7 @@
           "target": "mcav:mcv2_crc_@S@"
         }
       ],
-      "output": "mcav:mcv2_pages_@S@"
+      "output": "mcav:mcv2_key_pages_@S@"
     },
     {
       "vertex_shader": "minecraft:core/screenquad",
@@ -101,7 +105,7 @@
         },
         {
           "sampler_name": "Pages",
-          "target": "mcav:mcv2_pages_@S@"
+          "target": "mcav:mcv2_key_pages_@S@"
         },
         {
           "sampler_name": "State",
@@ -361,6 +365,10 @@
         {
           "sampler_name": "State",
           "target": "mcav:mcv2_state_@S@"
+        },
+        {
+          "sampler_name": "KeyPages",
+          "target": "mcav:mcv2_key_pages_@S@"
         },
         {
           "sampler_name": "Pages",

@@ -17,6 +17,7 @@
 import argparse
 import sys
 import unittest
+from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr
 from io import StringIO
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from typing import Any
 from unittest.mock import patch
 
 import numpy
+import pytest
 
 import mcv2_reference
 import mcv2_tools
@@ -59,6 +61,21 @@ THIRD_KEYFRAME: bytes = mcv2_reference.pack_frame(VIDEO_WIDTH, VIDEO_HEIGHT, 3, 
 
 AFTER_UNSEEN_FRAME: int = 4
 RENDER_AFTER_UNSEEN: int = 3
+
+DEBUG_SCREEN: tuple[int, int] = (129, 96)
+DEBUG_READ_ROW: int = 75
+DEBUG_SLOT_ZERO_X: int = 19
+DEBUG_SLOT_ONE_X: int = 43
+DEBUG_DECISION_X: int = 67
+
+GREEN: tuple[int, int, int] = (0, 255, 0)
+RED: tuple[int, int, int] = (255, 0, 0)
+BLUE: tuple[int, int, int] = (0, 0, 255)
+
+DEBUG_VIEW_DISABLED: str = "const bool MCV2_DEBUG_VIEW = false;"
+DEBUG_VIEW_ENABLED: str = "const bool MCV2_DEBUG_VIEW = true;"
+
+DEBUG_RENDER_COUNT: int = 2
 
 
 class ShaderCadenceTest(unittest.TestCase):
@@ -422,6 +439,77 @@ class FakeChain:
 
 class ShaderCheckStarted(Exception):
     pass
+
+
+@pytest.fixture
+def debug_chain() -> Iterator[mcv2_tools.ShaderChain]:
+    pytest.importorskip("moderngl")
+    original_generated: Callable[[int, int, int], dict[str, str]] = mcv2_tools.shader_check_generated
+
+    def generate_debug_includes(width: int, height: int, slots: int) -> dict[str, str]:
+        includes: dict[str, str] = original_generated(width, height, slots)
+        includes[mcv2_tools.CONFIGURATION_INCLUDE] = includes[mcv2_tools.CONFIGURATION_INCLUDE].replace(
+            DEBUG_VIEW_DISABLED, DEBUG_VIEW_ENABLED
+        )
+        return includes
+
+    try:
+        context: Any = mcv2_tools.shader_check_create_context(mcv2_tools.EGL_BACKEND)
+    except Exception:
+        context = mcv2_tools.shader_check_create_context(None)
+
+    try:
+        with (
+            patch.object(mcv2_tools, "shader_check_screen", DEBUG_SCREEN),
+            patch.object(mcv2_tools, "shader_check_generated", generate_debug_includes),
+        ):
+            chain: mcv2_tools.ShaderChain = mcv2_tools.ShaderChain(context, 1, 1, 2)
+            yield chain
+    finally:
+        context.release()
+
+
+@pytest.fixture
+def bank_pages() -> tuple[list[bytes], list[bytes]]:
+    key_pages: list[bytes] = mcv2_reference.make_pages(
+        mcv2_reference.pack_frame(1, 1, 1, 1, {}), mcv2_tools.SHADER_CHECK_STREAM_ID
+    )
+    predicted_pages: list[bytes] = mcv2_reference.make_pages(
+        mcv2_reference.pack_frame(1, 1, 2, 1, {}), mcv2_tools.SHADER_CHECK_STREAM_ID
+    )
+    return key_pages, predicted_pages
+
+
+@pytest.mark.parametrize(
+    ("page_bank_indexes", "expected_slot_colors"),
+    (
+        pytest.param((0,), (GREEN, RED), id="A-key-pages"),
+        pytest.param((0, 1), (GREEN, GREEN), id="B-key-then-P-pages"),
+        pytest.param((1,), (RED, GREEN), id="C-P-pages"),
+    ),
+)
+def test_should_paint_each_slot_square_by_the_page_in_its_slot(
+    debug_chain: mcv2_tools.ShaderChain,
+    bank_pages: tuple[list[bytes], list[bytes]],
+    page_bank_indexes: tuple[int, ...],
+    expected_slot_colors: tuple[tuple[int, int, int], tuple[int, int, int]],
+) -> None:
+    pages: list[bytes] = [page for bank_index in page_bank_indexes for page in bank_pages[bank_index]]
+    debug_chain.show(pages)
+
+    rendered_slot_colors: list[tuple[tuple[int, ...], ...]] = []
+    for _ in range(DEBUG_RENDER_COUNT):
+        debug_chain.render_frame()
+        screen: numpy.ndarray = numpy.frombuffer(debug_chain.main.read(), numpy.uint8).reshape(
+            DEBUG_SCREEN[1], DEBUG_SCREEN[0], mcv2_tools.RGBA_CHANNELS
+        )[::-1]
+        slot_colors: tuple[tuple[int, ...], ...] = tuple(
+            tuple(int(channel) for channel in screen[DEBUG_READ_ROW, x, : mcv2_tools.CHANNELS])
+            for x in (DEBUG_SLOT_ZERO_X, DEBUG_SLOT_ONE_X)
+        )
+        rendered_slot_colors.append(slot_colors)
+
+    assert rendered_slot_colors == [expected_slot_colors] * DEBUG_RENDER_COUNT
 
 
 if __name__ == "__main__":
