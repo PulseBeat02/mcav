@@ -916,6 +916,20 @@ final class AbstractVideoCommandTest {
   }
 
   @Test
+  void shouldReportTheStartWhileTheGenerationItBeganIsCurrent() throws IOException {
+    final long generation = 2L;
+    when(this.manager.beginStart()).thenReturn(generation);
+    when(this.manager.isCurrent(ArgumentMatchers.anyLong())).thenReturn(false);
+    when(this.manager.isCurrent(generation)).thenReturn(true);
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+
+    final Component started = Message.START_VIDEO.build();
+    this.assertSenderReceived(started);
+  }
+
+  @Test
   void shouldReleaseAPlayerThatRefusesToStart() throws IOException {
     when(this.player.start(any())).thenReturn(false);
     final Path file = this.createVideoFile();
