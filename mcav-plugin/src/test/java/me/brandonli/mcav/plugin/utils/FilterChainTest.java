@@ -736,6 +736,19 @@ final class FilterChainTest {
   }
 
   @Test
+  void shouldDrawAnOverlayAsWideAsAllowedWithItsExactColors() throws IOException {
+    final int[] pixels = new int[FilterChain.MAXIMUM_OVERLAY_SIDE];
+    Arrays.fill(pixels, 0x30d2d2d2);
+    this.writeArgbOverlay(ALPHA_OVERLAY_NAME, FilterChain.MAXIMUM_OVERLAY_SIDE, 1, pixels);
+    try (final ImageBuffer covered = this.picture(1, 1, 0xf6f6f6)) {
+      this.parse(ALPHA_OVERLAY_FILTER).apply(covered);
+
+      final int blendedPixel = covered.getPixels()[0] & RGB_MASK;
+      assertEquals(0xefefef, blendedPixel);
+    }
+  }
+
+  @Test
   void shouldMakeARegionOncePerPictureSizeAndPassOnItsAnswer() {
     final FilterChain chain = this.parse("rectangle=50:0:50:50:ffffff");
     final List<VideoFilter> filters = chain.createFilters();
