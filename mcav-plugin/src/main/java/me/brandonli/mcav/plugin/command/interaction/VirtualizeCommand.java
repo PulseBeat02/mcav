@@ -268,8 +268,9 @@ public final class VirtualizeCommand extends AbstractInteractiveCommand<VmPlayer
    * @param sender                who ran the command
    * @param playerSelector        the players who see the virtual machine on the maps, such as a player name or
    *                              {@code @a}
-   * @param vmResolution          the resolution of the display of the guest as {@code <width>x<height>} in pixels,
-   *                              such as {@code 1280x720}; use 128 times the block dimensions to fill the wall exactly
+   * @param vmResolution          the size the display of the guest is scaled to, as {@code <width>x<height>} in pixels,
+   *                              such as {@code 1280x720}; use 128 times the block dimensions to fill the wall exactly,
+   *                              since a smaller picture is centered and a larger one is cropped equally on every side
    * @param targetFramesPerSecond how many frames per second are captured from the display, from 1 to 240; higher
    *                              values feel smoother but cost more CPU and bandwidth
    * @param blockDimensions       the size of the wall as {@code <width>x<height>} in maps, such as {@code 5x5}
