@@ -500,16 +500,48 @@ def test_should_paint_each_slot_square_by_the_page_in_its_slot(
     rendered_slot_colors: list[tuple[tuple[int, ...], ...]] = []
     for _ in range(DEBUG_RENDER_COUNT):
         debug_chain.render_frame()
-        screen: numpy.ndarray = numpy.frombuffer(debug_chain.main.read(), numpy.uint8).reshape(
-            DEBUG_SCREEN[1], DEBUG_SCREEN[0], mcv2_tools.RGBA_CHANNELS
-        )[::-1]
-        slot_colors: tuple[tuple[int, ...], ...] = tuple(
-            tuple(int(channel) for channel in screen[DEBUG_READ_ROW, x, : mcv2_tools.CHANNELS])
-            for x in (DEBUG_SLOT_ZERO_X, DEBUG_SLOT_ONE_X)
+        slot_colors: tuple[tuple[int, ...], ...] = read_debug_square_colors(
+            debug_chain, (DEBUG_SLOT_ZERO_X, DEBUG_SLOT_ONE_X)
         )
         rendered_slot_colors.append(slot_colors)
 
     assert rendered_slot_colors == [expected_slot_colors] * DEBUG_RENDER_COUNT
+
+
+@pytest.mark.parametrize(
+    ("page_bank_indexes", "expected_decision_colors"),
+    (
+        pytest.param((0,), (GREEN, BLUE), id="A-key-pages"),
+        pytest.param((0, 1), (GREEN, BLUE), id="B-key-then-P-pages"),
+        pytest.param((1,), (BLUE, BLUE), id="C-P-pages"),
+    ),
+)
+def test_should_paint_the_decision_square_by_either_banks_page(
+    debug_chain: mcv2_tools.ShaderChain,
+    bank_pages: tuple[list[bytes], list[bytes]],
+    page_bank_indexes: tuple[int, ...],
+    expected_decision_colors: tuple[tuple[int, int, int], tuple[int, int, int]],
+) -> None:
+    pages: list[bytes] = [page for bank_index in page_bank_indexes for page in bank_pages[bank_index]]
+    debug_chain.show(pages)
+
+    rendered_decision_colors: list[tuple[int, ...]] = []
+    for _ in range(DEBUG_RENDER_COUNT):
+        debug_chain.render_frame()
+        decision_colors: tuple[tuple[int, ...], ...] = read_debug_square_colors(debug_chain, (DEBUG_DECISION_X,))
+        rendered_decision_colors.append(decision_colors[0])
+
+    assert rendered_decision_colors == list(expected_decision_colors)
+
+
+def read_debug_square_colors(chain: mcv2_tools.ShaderChain, square_x_positions: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
+    screen: numpy.ndarray = numpy.frombuffer(chain.main.read(), numpy.uint8).reshape(
+        DEBUG_SCREEN[1], DEBUG_SCREEN[0], mcv2_tools.RGBA_CHANNELS
+    )[::-1]
+    return tuple(
+        tuple(int(channel) for channel in screen[DEBUG_READ_ROW, x, : mcv2_tools.CHANNELS])
+        for x in square_x_positions
+    )
 
 
 if __name__ == "__main__":

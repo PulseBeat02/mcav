@@ -859,7 +859,8 @@ void main() {
             }
             if (square == MCV2_PAGE_SLOTS) {
                 uvec4 status = uvec4(texelFetch(StatusSampler, ivec2(0, 0), 0) * 255.0 + 0.5);
-                bool valid = mcv2ByteFromChannel(texelFetch(PagesSampler, ivec2(0, 0), 0).x) == 1u;
+                bool valid = mcv2ByteFromChannel(texelFetch(KeyPagesSampler, ivec2(0, 0), 0).x) == 1u
+                    || mcv2ByteFromChannel(texelFetch(PagesSampler, ivec2(0, 0), 0).x) == 1u;
                 fragColor = status.x == 1u ? vec4(0.0, 1.0, 0.0, 1.0) : valid ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
                 return;
             }
