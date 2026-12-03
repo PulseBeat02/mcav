@@ -96,6 +96,10 @@ players see what the server sends them: maps, blocks, entities, the scoreboard a
 
 ## If playback stutters
 
+If your video fails after it starts playing, you receive
+`An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
+the console if you started it there. The server log keeps the error and its stack trace.
+
 If playback pauses or arrives in bursts without an error, try a lower-resolution, lower-frame-rate H.264 file and
 compare it with the original on the same screen: decoding a high-resolution AV1 source can fall behind on a busy server,
 and the player drops frames that are more than 100 ms late. While frames keep coming too late, it still shows one

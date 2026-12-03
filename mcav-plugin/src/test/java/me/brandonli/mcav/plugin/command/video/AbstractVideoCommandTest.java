@@ -144,6 +144,10 @@ final class AbstractVideoCommandTest {
 
   private static final String NATIVE_START_FAILURE_MESSAGE = "native start!";
 
+  private static final String PLAYBACK_FAILURE_REPORT = "Unexpected error while decoding media.";
+
+  private static final String PLAYBACK_FAILURE_NOTICE = "An error occurred while playing the video. The console has the details!";
+
   private static final String FATAL_FAILURE_MESSAGE = "fatal sentinel!";
 
   private static final String ERROR_LEVEL = "ERROR";
@@ -987,6 +991,105 @@ final class AbstractVideoCommandTest {
 
     final boolean logged = output.contains(ERROR_LEVEL) && output.contains(STACK_FRAME) && output.contains(message);
     assertTrue(logged, output);
+  }
+
+  @Test
+  void shouldTellTheSenderWhenPlaybackFailsAfterItStarted() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  private void assertSenderReceivedOnlyStartText() {
+    final List<String> messages = Components.receivedText(this.sender);
+    final String started = Components.plain(Message.START_VIDEO.build());
+    final List<String> expected = List.of(started);
+    assertEquals(expected, messages);
+  }
+
+  private void reportPlaybackFailureOnAnotherThread() throws InterruptedException {
+    final Thread reporter = new Thread(this::reportPlaybackFailure);
+    reporter.start();
+    reporter.join();
+  }
+
+  private void reportPlaybackFailure() {
+    this.exceptionHandler.accept(PLAYBACK_FAILURE_REPORT, new IllegalStateException("decoder failed!"));
+  }
+
+  private void assertSenderReceivedStartThenFailureNotice() {
+    final List<String> messages = Components.receivedText(this.sender);
+    final String started = Components.plain(Message.START_VIDEO.build());
+    final List<String> expected = List.of(started, PLAYBACK_FAILURE_NOTICE);
+    assertEquals(expected, messages);
+  }
+
+  @Test
+  void shouldTellTheSenderOnlyOnceWhenPlaybackFailsTwice() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+    this.reportPlaybackFailureOnAnotherThread();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  @Test
+  void shouldNotTellTheSenderAfterThePlayWasReleased() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+    when(this.manager.isCurrent(ArgumentMatchers.anyLong())).thenReturn(false);
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+  }
+
+  @Test
+  void shouldTellTheSenderWhenPlaybackFailsOnAnotherThreadWhileTheStartRuns() throws IOException {
+    TestServer.resetWithDeferredTasks();
+    when(this.player.start(any())).thenAnswer(this::startWithPlaybackFailureOnAnotherThread);
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  private boolean startWithPlaybackFailureOnAnotherThread(final InvocationOnMock invocation) throws InterruptedException {
+    this.reportPlaybackFailureOnAnotherThread();
+
+    return true;
   }
 
   @Test

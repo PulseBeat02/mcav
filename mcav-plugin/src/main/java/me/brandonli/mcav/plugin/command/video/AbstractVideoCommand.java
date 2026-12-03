@@ -34,6 +34,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import me.brandonli.mcav.bukkit.hologram.Hologram;
 import me.brandonli.mcav.capability.Capability;
@@ -367,11 +368,13 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
   private void launch(final CommandSender sender, final PlaybackRequest request) {
     final AtomicBoolean starting = this.manager.getStarting();
     final ExecutorService service = this.manager.getService();
+    final CompletableFuture<Void> replied = new CompletableFuture<>();
     final CompletableFuture<Void> start;
-    final long generation;
+    final PlaybackReply reply;
     try {
-      generation = this.manager.beginStart();
-      start = CompletableFuture.runAsync(() -> this.startPlayer(request, generation), service);
+      final long generation = this.manager.beginStart();
+      reply = new PlaybackReply(sender, generation, replied);
+      start = CompletableFuture.runAsync(() -> this.startPlayer(request, reply), service);
     } catch (final RejectedExecutionException | CancellationException exception) {
       starting.set(false);
       LOGGER.error("The video worker refused to start a video.", exception);
@@ -380,47 +383,36 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
       return;
     }
 
-    TaskUtils.whenComplete(start, (_, failure) -> this.finishLaunch(sender, request, generation, failure));
+    TaskUtils.whenComplete(start, (_, failure) -> this.finishLaunch(request, reply, failure));
   }
 
-  private void finishLaunch(
-    final CommandSender sender,
-    final PlaybackRequest request,
-    final long generation,
-    final @Nullable Throwable failure
-  ) {
+  private void finishLaunch(final PlaybackRequest request, final PlaybackReply reply, final @Nullable Throwable failure) {
     final AtomicBoolean starting = this.manager.getStarting();
     starting.set(false);
-    TaskUtils.runOnMainThread(this.plugin, () -> this.reportIfCurrent(sender, request, generation, failure));
+    TaskUtils.runOnMainThread(this.plugin, () -> this.reportIfCurrent(request, reply, failure));
   }
 
-  private void reportIfCurrent(
-    final CommandSender sender,
-    final PlaybackRequest request,
-    final long generation,
-    final @Nullable Throwable failure
-  ) {
+  private void reportIfCurrent(final PlaybackRequest request, final PlaybackReply reply, final @Nullable Throwable failure) {
+    final long generation = reply.getGeneration();
     if (this.manager.isCurrent(generation)) {
       final AudioArgument audioType = request.getAudioType();
       final Player[] viewers = request.getViewers();
-      this.report(sender, audioType, viewers, failure);
+      this.report(reply, audioType, viewers, failure);
     }
   }
 
-  private void report(
-    final CommandSender sender,
-    final AudioArgument audioType,
-    final Player[] viewers,
-    final @Nullable Throwable failure
-  ) {
+  private void report(final PlaybackReply reply, final AudioArgument audioType, final Player[] viewers, final @Nullable Throwable failure) {
+    final CommandSender sender = reply.getSender();
     if (failure != null) {
       this.reportFailure(sender, failure);
       return;
     }
 
     AudioOutputs.sendLink(this.provider, audioType, viewers);
+    final CompletableFuture<Void> replied = reply.getReplied();
     final Component message = Message.START_VIDEO.build();
     sender.sendMessage(message);
+    replied.complete(null);
   }
 
   private void reportFailure(final CommandSender sender, final Throwable failure) {
@@ -532,7 +524,7 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
     return preparing ? Message.YTDLP_PREPARING.build() : null;
   }
 
-  private void startPlayer(final PlaybackRequest request, final long generation) {
+  private void startPlayer(final PlaybackRequest request, final PlaybackReply reply) {
     this.manager.checkStart();
     final String mrl = request.getMrl();
     final String[] ytdlpArguments = request.getYtdlpArguments();
@@ -549,7 +541,8 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
     final UrlParseDump dump = selection.getDump();
     try {
       final VideoPlayerMultiplexer player = this.createPlayer(request, dump);
-      this.startPlayback(player, request, selection);
+      this.startPlayback(player, request, selection, reply);
+      final long generation = reply.getGeneration();
       TaskUtils.runOnMainThread(this.plugin, () -> this.showHologramIfCurrent(generation, dump));
     } catch (final RuntimeException | Error exception) {
       ThrowableUtils.throwIfFatal(exception);
@@ -604,12 +597,21 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
     dimensionCallback.attach(dimension);
   }
 
-  private void startPlayback(final VideoPlayerMultiplexer player, final PlaybackRequest request, final SourceSelection selection) {
+  private void startPlayback(
+    final VideoPlayerMultiplexer player,
+    final PlaybackRequest request,
+    final SourceSelection selection,
+    final PlaybackReply reply
+  ) {
     final Source video = selection.getVideo();
     final @Nullable Source audio = selection.getAudio();
     // the FFmpeg player keeps this handler after the start, so a flag decides which failures stay quiet
+    final Thread opener = Thread.currentThread();
     final AtomicBoolean opening = new AtomicBoolean(true);
-    player.setExceptionHandler((message, failure) -> this.logPlayerFailure(opening, message, failure));
+    final AtomicBoolean reported = new AtomicBoolean();
+    final BooleanSupplier openingOnCurrentThread = () -> opening.get() && opener.equals(Thread.currentThread());
+    final Runnable reportFailure = () -> this.queuePlaybackFailure(reply, reported);
+    player.setExceptionHandler((message, failure) -> this.logPlayerFailure(openingOnCurrentThread, reportFailure, message, failure));
     final boolean playing = this.manager.startNative(() -> this.startSources(player, video, audio));
     opening.set(false);
 
@@ -621,13 +623,39 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
     }
   }
 
-  private void logPlayerFailure(final AtomicBoolean opening, final String message, final Throwable failure) {
-    if (opening.get()) {
+  private void logPlayerFailure(
+    final BooleanSupplier openingOnCurrentThread,
+    final Runnable reportFailure,
+    final String message,
+    final Throwable failure
+  ) {
+    if (openingOnCurrentThread.getAsBoolean()) {
       LOGGER.debug("{}", message, failure);
       return;
     }
 
     LOGGER.error("{}", message, failure);
+    reportFailure.run();
+  }
+
+  private void queuePlaybackFailure(final PlaybackReply reply, final AtomicBoolean reported) {
+    if (reported.compareAndSet(false, true)) {
+      final CompletableFuture<Void> replied = reply.getReplied();
+      final CompletableFuture<Void> _ = replied.thenRun(() -> this.schedulePlaybackFailure(reply));
+    }
+  }
+
+  private void schedulePlaybackFailure(final PlaybackReply reply) {
+    TaskUtils.runOnMainThread(this.plugin, () -> this.reportPlaybackFailureIfCurrent(reply));
+  }
+
+  private void reportPlaybackFailureIfCurrent(final PlaybackReply reply) {
+    final long generation = reply.getGeneration();
+    if (this.manager.isCurrent(generation)) {
+      final CommandSender sender = reply.getSender();
+      final Component message = Message.VIDEO_PLAYBACK_ERROR.build();
+      sender.sendMessage(message);
+    }
   }
 
   private boolean startSources(final VideoPlayerMultiplexer player, final Source video, final @Nullable Source audio) {
@@ -790,6 +818,31 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
       final URI pageUri = page.getUri();
       final String message = "yt-dlp reported a stream of %s whose scheme %s is not http or https!".formatted(pageUri, scheme);
       throw new StreamRefusedException(message);
+    }
+  }
+
+  private static final class PlaybackReply {
+
+    private final CommandSender sender;
+    private final long generation;
+    private final CompletableFuture<Void> replied;
+
+    PlaybackReply(final CommandSender sender, final long generation, final CompletableFuture<Void> replied) {
+      this.sender = sender;
+      this.generation = generation;
+      this.replied = replied;
+    }
+
+    private CommandSender getSender() {
+      return this.sender;
+    }
+
+    private long getGeneration() {
+      return this.generation;
+    }
+
+    private CompletableFuture<Void> getReplied() {
+      return this.replied;
     }
   }
 

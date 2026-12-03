@@ -145,6 +145,10 @@ web page. An empty source gets `Invalid MRL!`, as for the image commands. Any ot
 yt-dlp that cannot be installed, is logged with its stack trace, and the command tells you that the console has the
 details.
 
+If your video fails after it starts playing, you receive
+`An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
+the console if you started it there. The server log keeps the error and its stack trace.
+
 | Command         | `/mcav video release`                                     |
 |-----------------|-----------------------------------------------------------|
 | Usage           | `/mcav video release`                                     |

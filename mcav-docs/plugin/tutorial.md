@@ -93,6 +93,10 @@ it again whenever it ends; the speed and loop need the `FFMPEG` player, and a li
 
 [Videos and Images](video.md) explains the players, the audio outputs, the controls and the filters in full.
 
+If your video fails after it starts playing, you receive
+`An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
+the console if you started it there. The server log keeps the error and its stack trace.
+
 If playback pauses or arrives in bursts without an error, try a lower-resolution, lower-frame-rate H.264 file and
 compare it with the original on the same screen. Decoding a high-resolution AV1 source can fall behind on a busy server;
 when the player drops most frames of ten seconds of video for coming too late, the server log says
