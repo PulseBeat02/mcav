@@ -140,6 +140,8 @@ it.
 
 The player reports failures on its threads, such as a broken network stream, to the exception handler, which logs them
 by default. Set your own with `player.setExceptionHandler((message, failure) -> ...)`.
+Media that the decoder cannot read, such as an MP4 whose index follows its samples on a server that ignores HTTP range
+requests, ends the play with the report `Failed to decode media.`
 
 ## Image players
 

@@ -381,8 +381,18 @@ final class PlaybackSession {
     return samples != null && samples.length > 0;
   }
 
-  // Grabs the next frame. FFmpeg grabbers that decode only one stream skip the other stream entirely.
   private @Nullable Frame grab(final FrameGrabber grabber, final DecodedStreams streams) throws FrameGrabber.Exception {
+    try {
+      return this.grabStreams(grabber, streams);
+    } catch (final NullPointerException exception) {
+      // JavaCV dereferences a missing sample plane on media that FFmpeg cannot read without seeking
+      final String message = "Grabber failed on a frame it could not decode!";
+      throw new FrameGrabber.Exception(message, exception);
+    }
+  }
+
+  // Grabs the next frame. FFmpeg grabbers that decode only one stream skip the other stream entirely.
+  private @Nullable Frame grabStreams(final FrameGrabber grabber, final DecodedStreams streams) throws FrameGrabber.Exception {
     if (!(grabber instanceof final FFmpegFrameGrabber ffmpeg)) {
       return grabber.grab();
     }

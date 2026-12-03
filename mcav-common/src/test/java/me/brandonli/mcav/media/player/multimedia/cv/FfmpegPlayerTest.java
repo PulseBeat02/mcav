@@ -22,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -46,6 +48,8 @@ import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.media.source.Source;
 import me.brandonli.mcav.media.source.ffmpeg.FfmpegDirectSource;
 import me.brandonli.mcav.media.source.file.FileSource;
+import me.brandonli.mcav.media.source.uri.UriSource;
+import me.brandonli.mcav.testing.LocalHttpServer;
 import me.brandonli.mcav.testing.TestMedia;
 import me.brandonli.mcav.utils.immutable.Dimension;
 import org.junit.jupiter.api.Test;
@@ -63,6 +67,8 @@ final class FfmpegPlayerTest {
   private static final double AUDIO_SECONDS = 2.0;
 
   private static final String MISSING_NAME = "missing.mp4";
+
+  private static final String MONO_AUDIO_PATH = "/mono-audio.m4a";
 
   private static final String FRAMES_ARRIVED_MESSAGE = "frames arrived";
 
@@ -293,6 +299,32 @@ final class FfmpegPlayerTest {
       assertTrue(noErrors, "audio files must play: %s".formatted(errors));
     } finally {
       player.release();
+    }
+  }
+
+  @Test
+  void shouldReportAudioThatCannotBeReadWithoutRangeRequestsAsADecodingFailure() throws Exception {
+    final Path sound = TestMedia.monoAudio(20.0);
+    final byte[] body = Files.readAllBytes(sound);
+    final List<String> reports = Collections.synchronizedList(new ArrayList<>());
+    try (final LocalHttpServer server = LocalHttpServer.start()) {
+      server.respond(MONO_AUDIO_PATH, 200, body);
+
+      final URI uri = server.uri(MONO_AUDIO_PATH);
+      final Source source = UriSource.uri(uri);
+      final FfmpegPlayer player = neverDroppingPlayer();
+      player.setExceptionHandler((message, _) -> reports.add(message));
+      try {
+        final boolean started = player.start(source);
+        awaitEnd(player);
+
+        assertTrue(started);
+
+        final List<String> recordedReports = List.copyOf(reports);
+        assertEquals(List.of("Failed to decode media."), recordedReports);
+      } finally {
+        player.release();
+      }
     }
   }
 
