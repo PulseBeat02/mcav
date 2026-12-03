@@ -543,7 +543,8 @@ filter is bounded by what the command shows; every argument is bounded too.
 
 An overlay is read only from `plugins/MCAV/overlays`, by a name of letters, digits, `-` and `_`: never a path or a URL a
 player types, and a link in the folder is not followed. The file may be at most 4 MiB, and a picture larger than 1024
-pixels on a side is scaled down to that. The server owner puts the overlays there.
+pixels on a side is scaled down to that. The PNG's translucent and transparent pixels let the video show through. The
+server owner puts the overlays there.
 
 The library has more filters than the plugin offers. Left out: face detection (it needs an OpenCV classifier model the
 plugin does not ship, and runs a classifier over every frame); resize and transpose (the command's resolution already

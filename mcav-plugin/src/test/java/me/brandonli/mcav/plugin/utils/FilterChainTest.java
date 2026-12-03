@@ -58,6 +58,9 @@ import me.brandonli.mcav.media.player.pipeline.filter.video.ThresholdFilter;
 import me.brandonli.mcav.media.player.pipeline.filter.video.TintFilter;
 import me.brandonli.mcav.media.player.pipeline.filter.video.VideoFilter;
 import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
+import org.bytedeco.opencv.global.opencv_core;
+import org.bytedeco.opencv.opencv_core.Mat;
+import org.bytedeco.opencv.opencv_core.Scalar;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,6 +89,15 @@ final class FilterChainTest {
   private static final int SMALL_PICTURE_SIDE = 20;
 
   private static final int OVERLAY_HEIGHT = 16;
+
+  private static final int TRANSLUCENT_RED = 0x60ff0000;
+  private static final int TRANSLUCENT_RED_OVER_BLUE = 0x60009f;
+
+  private static final int WIDE_OVERLAY_WIDTH = 2_048;
+  private static final int WIDE_OVERLAY_HEIGHT = 2;
+
+  private static final String ALPHA_OVERLAY_NAME = "alpha";
+  private static final String ALPHA_OVERLAY_FILTER = "overlay=" + ALPHA_OVERLAY_NAME;
 
   private static final int RGB_MASK = 0xffffff;
   private static final int CHANNEL_MASK = 0xff;
@@ -197,6 +209,12 @@ final class FilterChainTest {
         image.setRGB(column, row, RED);
       }
     }
+    ImageIO.write(image, "png", this.overlays.resolve(name + PNG_SUFFIX).toFile());
+  }
+
+  private void writeArgbOverlay(final String name, final int width, final int height, final int[] pixels) throws IOException {
+    final BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+    image.setRGB(0, 0, width, height, pixels, 0, width);
     ImageIO.write(image, "png", this.overlays.resolve(name + PNG_SUFFIX).toFile());
   }
 
@@ -563,19 +581,67 @@ final class FilterChainTest {
   }
 
   @Test
+  void shouldBlendAnOverlayUsingItsAlpha() throws IOException {
+    final int[] pixels = { TRANSLUCENT_RED, 0x00000000 };
+    this.writeArgbOverlay(ALPHA_OVERLAY_NAME, 2, 1, pixels);
+    try (final ImageBuffer covered = this.picture(2, 1, BLUE)) {
+      this.parse(ALPHA_OVERLAY_FILTER).apply(covered);
+
+      final int blendedPixel = covered.getPixels()[0] & RGB_MASK;
+      assertEquals(TRANSLUCENT_RED_OVER_BLUE, blendedPixel);
+
+      final int transparentPixel = covered.getPixels()[1] & RGB_MASK;
+      assertEquals(BLUE, transparentPixel);
+    }
+  }
+
+  @Test
+  void shouldBlendAScaledOverlayUsingItsAlpha() throws IOException {
+    final int[] pixels = new int[WIDE_OVERLAY_WIDTH * WIDE_OVERLAY_HEIGHT];
+    Arrays.fill(pixels, TRANSLUCENT_RED);
+    this.writeArgbOverlay(ALPHA_OVERLAY_NAME, WIDE_OVERLAY_WIDTH, WIDE_OVERLAY_HEIGHT, pixels);
+    try (final ImageBuffer covered = this.picture(FilterChain.MAXIMUM_OVERLAY_SIDE, 1, BLUE)) {
+      this.parse(ALPHA_OVERLAY_FILTER).apply(covered);
+
+      final int blendedPixel = covered.getPixels()[0] & RGB_MASK;
+      assertEquals(TRANSLUCENT_RED_OVER_BLUE, blendedPixel);
+    }
+  }
+
+  @Test
+  void shouldScaleAnOverlayWithoutDarkeningItsTransparentEdges() throws IOException {
+    final int[] pixels = new int[WIDE_OVERLAY_WIDTH * WIDE_OVERLAY_HEIGHT];
+    for (int row = 0; row < WIDE_OVERLAY_HEIGHT; row++) {
+      Arrays.fill(pixels, row * WIDE_OVERLAY_WIDTH, row * WIDE_OVERLAY_WIDTH + 1_025, OPAQUE | RED);
+    }
+    this.writeArgbOverlay(ALPHA_OVERLAY_NAME, WIDE_OVERLAY_WIDTH, WIDE_OVERLAY_HEIGHT, pixels);
+    try (final ImageBuffer covered = this.picture(513, 1, BLUE)) {
+      this.parse(ALPHA_OVERLAY_FILTER).apply(covered);
+
+      final int edgePixel = covered.getPixels()[512] & RGB_MASK;
+      assertEquals(0x80007f, edgePixel);
+    }
+  }
+
+  @Test
   void shouldReleaseTheDecodedOverlayOnceItsFilterHoldsACopy() {
-    final ImageBuffer decoded = this.picture(2, 2, RED);
-    final VideoFilter overlay = FilterChain.overlayFilter(decoded);
-    assertThrows(IllegalStateException.class, decoded::getWidth, "the decoded picture is released");
+    try (
+      final Scalar red = new Scalar(0.0, 0.0, 255.0, 255.0);
+      final Mat decoded = new Mat(2, 2, opencv_core.CV_8UC4, red);
+      final ImageBuffer covered = this.picture(4, 4, BLUE)
+    ) {
+      final VideoFilter overlay = FilterChain.overlayFilter(decoded);
+      final boolean released = decoded.empty();
+      assertTrue(released, "the decoded picture is released");
 
-    final ImageBuffer covered = this.picture(4, 4, BLUE);
-    overlay.applyFilter(covered);
+      overlay.applyFilter(covered);
 
-    final int matches = covered.getPixels()[0] & RGB_MASK;
-    assertEquals(RED, matches, "the filter draws its own copy");
+      final int matches = covered.getPixels()[0] & RGB_MASK;
+      assertEquals(RED, matches, "the filter draws its own copy");
 
-    final int secondMatches = covered.getPixels()[3] & RGB_MASK;
-    assertEquals(BLUE, secondMatches);
+      final int secondMatches = covered.getPixels()[3] & RGB_MASK;
+      assertEquals(BLUE, secondMatches);
+    }
   }
 
   @Test
@@ -602,14 +668,22 @@ final class FilterChainTest {
     this.writeOverlay("tall", OVERLAY_HEIGHT, 2 * side);
     this.writeOverlay("thin", 4 * side, 1);
     final FilterChain chain = this.parse("overlay=wide,overlay=tall,overlay=thin");
-    final List<List<?>> sizes = new ArrayList<>();
-    final MockedConstruction.MockInitializer<ResizeFilter> recordSize = (_, context) -> sizes.add(context.arguments());
-    try (final MockedConstruction<ResizeFilter> _ = Mockito.mockConstruction(ResizeFilter.class, recordSize)) {
+    final List<List<Integer>> sizes = new ArrayList<>();
+    final MockedConstruction.MockInitializer<OverlayImageFilter> recordSize = (_, context) -> this.recordSize(sizes, context);
+    try (final MockedConstruction<OverlayImageFilter> _ = Mockito.mockConstruction(OverlayImageFilter.class, recordSize)) {
       final List<VideoFilter> _ = chain.createFilters();
     }
 
     final List<List<Integer>> expected = List.of(List.of(side, OVERLAY_HEIGHT / 2), List.of(OVERLAY_HEIGHT / 2, side), List.of(side, 1));
     assertEquals(expected, sizes);
+  }
+
+  private void recordSize(final List<List<Integer>> sizes, final MockedConstruction.Context context) {
+    final List<?> arguments = context.arguments();
+    final Mat overlay = (Mat) arguments.getFirst();
+    final int width = overlay.cols();
+    final int height = overlay.rows();
+    sizes.add(List.of(width, height));
   }
 
   @Test
