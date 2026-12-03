@@ -127,6 +127,12 @@ final class PaperServerEndToEndTest {
 
   private static final String BROWSER_STARTED = "Browser started!";
   private static final String BROWSER_RELEASED = "Browser released!";
+  private static final List<String> BROWSER_FAILURES = List.of(
+    "The browser could not be started.",
+    "The browser does not run on the operating system or the processor of this server.",
+    "The browser cannot run on this server:",
+    "The page was refused:"
+  );
   private static final String RELEASE_BROWSER_COMMAND = "mcav browser release";
 
   private static final String FIELD_SEPARATOR = " ";
@@ -325,7 +331,7 @@ final class PaperServerEndToEndTest {
   private void streamABrowser(final ServerProcess server, final SoundListener sound, final TonePage page) throws InterruptedException {
     final int firstLine = server.getLineCount();
     final String create = "mcav browser create @a 320x240 1 3x2 0 NEAREST_COLOR HTTP_SERVER %s".formatted(page.getUri());
-    this.runCommand(server, create, BROWSER_STARTED, BROWSER_TIMEOUT);
+    this.startBrowser(server, create);
     server.awaitLine(firstLine, line -> line.contains("Maps 0 to 5 show their first picture"), COMMAND_TIMEOUT);
     final double frequency = sound.awaitFrequency(SOUND_SECONDS, SOUND_TIMEOUT);
     System.out.printf(Locale.ROOT, "The page of the browser plays %.1f Hz in the audio web page%n", frequency);
@@ -404,12 +410,8 @@ final class PaperServerEndToEndTest {
     this.runCommand(server, "forceload add -16 0 15 15", "to be force loaded");
     this.runCommand(server, "mcav screen \"3x2\" 20 STONE 0 -60 3", "Built a new map screen!");
     final int firstLine = server.getLineCount();
-    this.runCommand(
-      server,
-      "mcav browser create @a 320x240 1 3x2 20 NEAREST_COLOR NONE %s --codec mcv2".formatted(page.getUri()),
-      BROWSER_STARTED,
-      BROWSER_TIMEOUT
-    );
+    final String create = "mcav browser create @a 320x240 1 3x2 20 NEAREST_COLOR NONE %s --codec mcv2".formatted(page.getUri());
+    this.startBrowser(server, create);
     final String served = server.awaitLine(firstLine, line -> PACK_SERVED.matcher(line).find(), COMMAND_TIMEOUT);
     final Matcher matcher = PACK_SERVED.matcher(served);
 
@@ -539,6 +541,16 @@ final class PaperServerEndToEndTest {
     final int firstLine = server.getLineCount();
     server.command(command);
     server.awaitLine(firstLine, line -> line.contains(expectedText), timeout);
+  }
+
+  private void startBrowser(final ServerProcess server, final String command) throws InterruptedException {
+    final int firstLine = server.getLineCount();
+    server.command(command);
+    server.awaitLine(firstLine, line -> line.contains(BROWSER_STARTED), this::isBrowserFailure, BROWSER_TIMEOUT);
+  }
+
+  private boolean isBrowserFailure(final String line) {
+    return BROWSER_FAILURES.stream().anyMatch(line::contains);
   }
 
   private String fetchMediaInformation(final ServerProcess server, final int port) throws IOException, InterruptedException {

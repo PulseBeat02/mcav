@@ -88,7 +88,8 @@ import org.slf4j.LoggerFactory;
  * ({@link Mcv2#setFrameLimit(int, int)}): a P frame that would take more pages is encoded as a keyframe instead, and a
  * keyframe that would take more pages is searched again at a higher lambda. One that still has more pages than its
  * bank has slots is not sent, and the next is a keyframe. A screen without a P slot gets only keyframes
- * ({@link Mcv2#setKeyframesOnly(boolean)}).
+ * ({@link Mcv2#setKeyframesOnly(boolean)}), each of which counts with its whole time when the screen judges whether
+ * its encoder keeps up.
  *
  * <p>A {@link Mcv2Pacer} keeps the screen within what its budget sustains: when the frames take longer than the video
  * gives them, it first searches less hard, down the preset ladder from the screen's settings
@@ -802,20 +803,23 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     }
 
     final long started = this.clock.getAsLong();
-    final boolean isKeyframe;
+    final Mcv2.Statistics statistics;
     Delivery delivery = null;
     if (running == null) {
       delivery = this.encodeSynchronously(encoder, arrival, frameId);
-      isKeyframe = delivery.statistics.isKeyframe();
+      statistics = delivery.statistics;
     } else {
-      isKeyframe = this.handoff(running, encoder, arrival, frameId);
+      statistics = this.handoff(running, encoder, arrival, frameId);
     }
 
+    final boolean isKeyframe = statistics.isKeyframe();
     if (isKeyframe) {
       this.lastKeyframe = now;
     }
 
-    this.followEncodeTime(started, isKeyframe);
+    final Mcv2FrameKind plannedKind = statistics.getPlannedKind();
+    final Mcv2FrameKind pacingKind = predictedSlots == 0 ? Mcv2FrameKind.PREDICTED : plannedKind;
+    this.followEncodeTime(started, pacingKind);
 
     if (delivery != null) {
       this.deliver(delivery);
@@ -835,15 +839,16 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     return new Delivery(frame, statistics, frameId, arrival);
   }
 
-  private boolean handoff(final Pipeline running, final Mcv2 encoder, final Arrival arrival, final long frameId)
+  private Mcv2.Statistics handoff(final Pipeline running, final Mcv2 encoder, final Arrival arrival, final long frameId)
     throws InterruptedException {
     final int width = arrival.width;
     final int height = arrival.height;
     final Pool budget = running.budget();
     final Mcv2.Pending pending = budget.runInterruptibly(() -> encoder.begin(arrival.pictureBytes, width, height, frameId));
-    final boolean isKeyframe = pending.isKeyframe();
     final Mcv2.Encoded encoded = budget.runInterruptibly(() -> encoder.finish(pending));
-    final Delivery delivery = new Delivery(encoded.getData(), encoded.getStatistics(), frameId, arrival);
+    final byte[] data = encoded.getData();
+    final Mcv2.Statistics statistics = encoded.getStatistics();
+    final Delivery delivery = new Delivery(data, statistics, frameId, arrival);
     // Count before handoff so drain cannot overlook a frame the sender already owns.
     synchronized (this.lock) {
       this.handed++;
@@ -851,13 +856,12 @@ public final class Mcv2Result implements FunctionalVideoFilter {
 
     running.queue().put(delivery);
 
-    return isKeyframe;
+    return statistics;
   }
 
-  private void followEncodeTime(final long started, final boolean isKeyframe) {
+  private void followEncodeTime(final long started, final Mcv2FrameKind kind) {
     final long finished = this.clock.getAsLong();
     final double encodeMilliseconds = (finished - started) / NANOSECONDS_PER_MILLISECOND;
-    final Mcv2FrameKind kind = isKeyframe ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
     Optional<Mcv2Pacer.Change> change = Optional.empty();
     synchronized (this.lock) {
       final Mcv2Pacer screenPacer = this.pacer;

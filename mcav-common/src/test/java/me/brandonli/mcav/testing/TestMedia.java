@@ -51,6 +51,9 @@ public final class TestMedia {
 
   private static final int VIDEO_TONE_HERTZ = 440;
   private static final int AUDIO_TONE_HERTZ = 880;
+  private static final int MONO_AUDIO_TONE_HERTZ = 440;
+
+  private static final int MONO_AUDIO_SAMPLE_RATE = 48_000;
 
   private static final int MONO_CHANNELS = 1;
   private static final int STEREO_CHANNELS = 2;
@@ -59,6 +62,7 @@ public final class TestMedia {
     "-f lavfi -i testsrc=size=" + VIDEO_WIDTH + "x" + VIDEO_HEIGHT + ":rate=" + VIDEO_FRAME_RATE;
   private static final String MPEG4_VIDEO_OUTPUT = "-c:v mpeg4 -q:v 4 -pix_fmt yuv420p";
   private static final String SINE_INPUT = "-f lavfi -i sine=sample_rate=" + AUDIO_SAMPLE_RATE + ":frequency=";
+  private static final String MONO_SINE_INPUT = "-f lavfi -i sine=sample_rate=" + MONO_AUDIO_SAMPLE_RATE + ":frequency=";
   private static final String COLOR_INPUT =
     "-f lavfi -i color=c=%s:size=" + VIDEO_WIDTH + "x" + VIDEO_HEIGHT + ":rate=" + VIDEO_FRAME_RATE + ":duration=%s";
   private static final String ARGUMENT_SEPARATOR = " ";
@@ -69,6 +73,7 @@ public final class TestMedia {
   private static final String SEEK_VIDEO_FILE_NAME = "seek-video.mp4";
   private static final String SILENT_VIDEO_FILE_NAME = "silent.mp4";
   private static final String AUDIO_FILE_PREFIX = "audio-";
+  private static final String MONO_AUDIO_FILE_PREFIX = "mono-audio-";
   private static final String AUDIO_FILE_EXTENSION = ".m4a";
   private static final String IMAGE_FILE_NAME = "image.png";
 
@@ -138,9 +143,21 @@ public final class TestMedia {
   public static synchronized Path audio(final double seconds) {
     Preconditions.checkArgument(seconds > 0, "Seconds %s must be positive!", seconds);
 
+    final String input = SINE_INPUT + AUDIO_TONE_HERTZ;
+    return generateAudio(seconds, AUDIO_FILE_PREFIX, input, STEREO_CHANNELS);
+  }
+
+  public static synchronized Path monoAudio(final double seconds) {
+    Preconditions.checkArgument(seconds > 0, "Seconds %s must be positive!", seconds);
+
+    final String input = MONO_SINE_INPUT + MONO_AUDIO_TONE_HERTZ;
+    return generateAudio(seconds, MONO_AUDIO_FILE_PREFIX, input, MONO_CHANNELS);
+  }
+
+  private static Path generateAudio(final double seconds, final String filePrefix, final String input, final int channels) {
     final String length = String.valueOf(seconds);
-    final String fileName = AUDIO_FILE_PREFIX + length + AUDIO_FILE_EXTENSION;
-    final String arguments = "%s%s -t %s -c:a aac -ac %s".formatted(SINE_INPUT, AUDIO_TONE_HERTZ, length, STEREO_CHANNELS);
+    final String fileName = filePrefix + length + AUDIO_FILE_EXTENSION;
+    final String arguments = "%s -t %s -c:a aac -ac %s".formatted(input, length, channels);
     return generate(fileName, arguments);
   }
 

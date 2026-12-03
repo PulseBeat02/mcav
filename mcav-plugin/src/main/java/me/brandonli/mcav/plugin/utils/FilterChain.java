@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import me.brandonli.mcav.media.image.ImageBuffer;
+import me.brandonli.mcav.media.image.MatImageBuffer;
 import me.brandonli.mcav.media.player.metadata.OriginalVideoMetadata;
 import me.brandonli.mcav.media.player.pipeline.filter.video.BilateralFilter;
 import me.brandonli.mcav.media.player.pipeline.filter.video.BlurFilter;
@@ -53,6 +54,8 @@ import me.brandonli.mcav.media.player.pipeline.filter.video.VideoFilter;
 import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.media.source.file.FileSource;
 import org.bytedeco.opencv.global.opencv_imgproc;
+import org.bytedeco.opencv.opencv_core.Mat;
+import org.bytedeco.opencv.opencv_core.Size;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -243,6 +246,8 @@ public final class FilterChain {
 
   private static final int OVERLAY_LEFT = 0;
   private static final int OVERLAY_TOP = 0;
+
+  private static final double SCALE_FROM_SIZE = 0;
 
   private static final int MINIMUM_REGION_SIDE = 1;
 
@@ -544,7 +549,7 @@ public final class FilterChain {
   }
 
   // the filter copied the picture, so its native memory is released now, not at garbage collection
-  static OverlayImageFilter overlayFilter(final ImageBuffer decoded) {
+  static OverlayImageFilter overlayFilter(final Mat decoded) {
     try {
       return new OverlayImageFilter(decoded, OVERLAY_LEFT, OVERLAY_TOP);
     } finally {
@@ -552,20 +557,23 @@ public final class FilterChain {
     }
   }
 
-  private static ImageBuffer readOverlay(final Path file) {
+  private static Mat readOverlay(final Path file) {
     final FileSource source = FileSource.path(file);
-    final ImageBuffer image = ImageBuffer.path(source);
-    final int imageWidth = image.getWidth();
-    final int imageHeight = image.getHeight();
+    final Mat overlay = MatImageBuffer.readBgra(source);
+    final int imageWidth = overlay.cols();
+    final int imageHeight = overlay.rows();
     final int side = Math.max(imageWidth, imageHeight);
     if (side > MAXIMUM_OVERLAY_SIDE) {
       final int width = Math.max(1, (imageWidth * MAXIMUM_OVERLAY_SIDE) / side);
       final int height = Math.max(1, (imageHeight * MAXIMUM_OVERLAY_SIDE) / side);
-      final ResizeFilter resize = new ResizeFilter(width, height);
-      resize.applyFilter(image);
+      try (final Size size = new Size(width, height)) {
+        opencv_imgproc.cvtColor(overlay, overlay, opencv_imgproc.COLOR_RGBA2mRGBA);
+        opencv_imgproc.resize(overlay, overlay, size, SCALE_FROM_SIZE, SCALE_FROM_SIZE, opencv_imgproc.INTER_AREA);
+        opencv_imgproc.cvtColor(overlay, overlay, opencv_imgproc.COLOR_mRGBA2RGBA);
+      }
     }
 
-    return image;
+    return overlay;
   }
 
   private static void checkArgumentCount(final String name, final List<String> arguments, final int expected) {

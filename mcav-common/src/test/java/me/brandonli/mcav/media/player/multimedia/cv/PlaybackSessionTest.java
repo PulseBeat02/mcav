@@ -20,6 +20,7 @@ package me.brandonli.mcav.media.player.multimedia.cv;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -117,9 +118,11 @@ final class PlaybackSessionTest {
   private final AudioAttachableCallback audioCallback = AudioAttachableCallback.create();
   private final DimensionAttachableCallback dimensionCallback = DimensionAttachableCallback.create();
   private final List<String> reports = Collections.synchronizedList(new ArrayList<>());
+  private final List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
 
   private void report(final String message, final Throwable failure) {
     this.reports.add(message);
+    this.failures.add(failure);
   }
 
   // A wall-clock session that never drops late frames, so the outcome does not depend on the machine's load.
@@ -463,6 +466,26 @@ final class PlaybackSessionTest {
 
     final List<String> expected = List.of("Failed to decode media.", "Unexpected error while decoding media.");
     assertEquals(expected, this.reports);
+  }
+
+  @Test
+  void shouldReportAGrabberNullPointerAsADecodingFailure() throws Exception {
+    final NullPointerException javacvFailure = new NullPointerException("Sample plane is null!");
+    final ScriptedFrameGrabber failing = ScriptedFrameGrabber.of(javacvFailure);
+    final PlaybackSession session = this.session(failing, 0L, StartState.PLAYING);
+    session.start();
+    awaitEnd(session);
+
+    final List<String> recordedReports = List.copyOf(this.reports);
+    assertEquals(List.of("Failed to decode media."), recordedReports);
+
+    final int failureCount = this.failures.size();
+    assertEquals(1, failureCount);
+
+    final Throwable failure = this.failures.getFirst();
+    final FrameGrabber.Exception decodingFailure = assertInstanceOf(FrameGrabber.Exception.class, failure);
+    final @Nullable Throwable cause = decodingFailure.getCause();
+    assertSame(javacvFailure, cause);
   }
 
   @Test

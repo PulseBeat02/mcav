@@ -62,7 +62,7 @@ frame, from its top left corner.
 | `RectangleFilter`, `CircleFilter`, `EllipseFilter`, `LineFilter` | the shape's position and size, then its color | The outline of a shape drawn onto every frame |
 | `RegionScalarFilter` | `new RegionScalarFilter(left, top, width, height, color)` | A rectangle filled with a solid color |
 | `TextFilter` | `new TextFilter(text, left, baseline, font, scale, color)` | A line of text in one of OpenCV's `FONT_HERSHEY_` fonts |
-| `OverlayImageFilter` | `new OverlayImageFilter(image, left, top)` | An image drawn on top of every frame; the image is copied, so it may be released |
+| `OverlayImageFilter` | `new OverlayImageFilter(imageBuffer, left, top)` or `new OverlayImageFilter(bgraMat, left, top)` | An opaque `ImageBuffer` or an alpha-blended 8-bit BGRA `Mat`; use `MatImageBuffer.readBgra(fileSource)` to read a file with its alpha. The image is copied, so it may be released |
 | `BlendFilter` | `new BlendFilter(image, alpha)` | Every frame blended with a fixed image of the same size |
 | `ZeroFilter` | `new ZeroFilter()` | A black frame |
 | `FramesPerSecondFilter` | `new FramesPerSecondFilter()` | The frame rate of the pipeline written into the top left corner, smoothed over a second |

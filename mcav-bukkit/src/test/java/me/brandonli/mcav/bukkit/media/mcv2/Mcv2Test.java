@@ -380,6 +380,44 @@ final class Mcv2Test {
   }
 
   @Test
+  void shouldPlanAPFrameRedoneAsAKeyframeAsPredicted() {
+    try (final ForkJoinPool pool = new ForkJoinPool(2)) {
+      final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(0), pool, 2, Mcv2.Verification.VERIFIED);
+      final byte[] source = new byte[63 * 65 * 3];
+      new Random(17).nextBytes(source);
+      encoder.setFrameLimit(56);
+      encoder.encode(source, 63, 65, 0);
+
+      final Mcv2FrameKind firstPlannedKind = encoder.getStatistics().orElseThrow().getPlannedKind();
+      assertEquals(Mcv2FrameKind.KEYFRAME, firstPlannedKind);
+
+      source[0]++;
+      encoder.encode(source, 63, 65, 1);
+
+      final Mcv2.Statistics redoneStatistics = encoder.getStatistics().orElseThrow();
+      final boolean redoneKeyframe = redoneStatistics.isKeyframe();
+      final Mcv2FrameKind redonePlannedKind = redoneStatistics.getPlannedKind();
+      assertTrue(redoneKeyframe);
+      assertEquals(Mcv2FrameKind.PREDICTED, redonePlannedKind);
+
+      final byte[] reference = encoder.getReference().orElseThrow();
+      encoder.encode(reference, 63, 65, 2);
+
+      final Mcv2.Statistics predictedStatistics = encoder.getStatistics().orElseThrow();
+      final boolean predictedKeyframe = predictedStatistics.isKeyframe();
+      final Mcv2FrameKind predictedPlannedKind = predictedStatistics.getPlannedKind();
+      assertFalse(predictedKeyframe);
+      assertEquals(Mcv2FrameKind.PREDICTED, predictedPlannedKind);
+
+      encoder.requestKeyframe();
+      encoder.encode(reference, 63, 65, 3);
+
+      final Mcv2FrameKind requestedPlannedKind = encoder.getStatistics().orElseThrow().getPlannedKind();
+      assertEquals(Mcv2FrameKind.KEYFRAME, requestedPlannedKind);
+    }
+  }
+
+  @Test
   void shouldRetryAtMostSixteenTimesWhenEvenTheTrivialFrameExceedsTheLimit() {
     try (final ForkJoinPool pool = new ForkJoinPool(1)) {
       final Mcv2 encoder = new Mcv2(Mcv2.Settings.DEFAULT.withLambda(1), pool, 1, Mcv2.Verification.VERIFIED);

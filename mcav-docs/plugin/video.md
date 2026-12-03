@@ -35,10 +35,11 @@ shows far fewer of them ([why MCV2 exists](../mcv2.md#part-4-why-minecraft-maps-
 | `VLC` | The same with VLC, which the plugin downloads in the background on the first start of a server without one | to a time from the start | no |
 | `DEVICE` | A camera or capture card of the server, by the number `/mcav video devices` lists | no | no |
 
-The `mrl` is an absolute file path, a URL, a device number for `DEVICE`, or a raw FFmpeg input written as
-`format||input`, such as `dshow||video=OBS Virtual Camera` on Windows. MCAV resolves a web page, such as a YouTube
-video, with yt-dlp first; the `ytdlpOptions` argument passes the options that choose which stream of a page plays, and
-`""` passes none ([accepted options](commands.md#yt-dlp-options)). Put a path with spaces in double quotes.
+The `mrl` is the absolute path of a regular file on the server, an `http`, `https` or `rtsp` URL, a device number for
+`DEVICE` (another player refuses it), or a raw FFmpeg input written as `format||input`, such as
+`dshow||video=OBS Virtual Camera` on Windows. MCAV resolves a web page, such as a YouTube video, with yt-dlp first; the
+`ytdlpOptions` argument passes the options that choose which stream of a page plays, and `""` passes none
+([accepted options](commands.md#yt-dlp-options)). Put a path with spaces in double quotes.
 
 ```{warning}
 A camera, a capture card or a raw FFmpeg input reaches the server's own devices: its cameras, its microphones and its
@@ -95,6 +96,10 @@ its own window. A Minecraft server has no OpenGL context and no window, so nothi
 players see what the server sends them: maps, blocks, entities, the scoreboard and chat.
 
 ## If playback stutters
+
+If your video fails after it starts playing, you receive
+`An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
+the console if you started it there. The server log keeps the error and its stack trace.
 
 If playback pauses or arrives in bursts without an error, try a lower-resolution, lower-frame-rate H.264 file and
 compare it with the original on the same screen: decoding a high-resolution AV1 source can fall behind on a busy server,

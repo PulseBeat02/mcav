@@ -730,6 +730,14 @@ public interface Message extends LocaleTools {
   NullComponent VIDEO_START_ERROR = LocaleTools.direct("mcav.command.video.start.error");
 
   /**
+   * Key {@code mcav.command.video.playback.error}: a video failed after playback started; the console has the error
+   * and its stack trace.
+   *
+   * @since 1.0.0
+   */
+  NullComponent VIDEO_PLAYBACK_ERROR = LocaleTools.direct("mcav.command.video.playback.error");
+
+  /**
    * Key {@code mcav.command.video.stream.refused}: a video command refused a stream that yt-dlp reported for a web
    * page, because its scheme is not {@code http} or {@code https}. The argument is why, naming the page and the
    * scheme, inserted at {@code <arg:0>}.

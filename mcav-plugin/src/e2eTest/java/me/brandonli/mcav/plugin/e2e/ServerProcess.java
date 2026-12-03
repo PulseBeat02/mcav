@@ -40,6 +40,9 @@ final class ServerProcess implements AutoCloseable {
   private static final Duration DESTROY_TIMEOUT = Duration.ofSeconds(30);
   private static final long POLL_INTERVAL_NANOSECONDS = TimeUnit.SECONDS.toNanos(1);
 
+  // About as many lines as fit the 3,072 characters that a CI annotation shows.
+  private static final int REPORTED_LINE_LIMIT = 20;
+
   private final Process process;
   private final List<String> lines;
   private final Thread reader;
@@ -127,11 +130,25 @@ final class ServerProcess implements AutoCloseable {
   }
 
   String awaitLine(final int fromLine, final Predicate<String> matcher, final Duration timeout) throws InterruptedException {
+    final Predicate<String> noFailure = _ -> false;
+    return this.awaitLine(fromLine, matcher, noFailure, timeout);
+  }
+
+  String awaitLine(final int fromLine, final Predicate<String> matcher, final Predicate<String> failureMatcher, final Duration timeout)
+    throws InterruptedException {
     final long startNanoseconds = System.nanoTime();
     final long timeoutNanoseconds = timeout.toNanos();
     final long deadline = startNanoseconds + timeoutNanoseconds;
+    final Predicate<String> answerMatcher = matcher.or(failureMatcher);
     synchronized (this.lines) {
-      return this.awaitLineUntil(fromLine, matcher, deadline, timeout);
+      final String line = this.awaitLineUntil(fromLine, answerMatcher, deadline, timeout);
+      if (matcher.test(line)) {
+        return line;
+      }
+
+      final String output = this.joinLastLinesSince(fromLine);
+      final String message = "The server answered \"%s\" instead of the expected line!%n%s".formatted(line, output);
+      throw new AssertionError(message);
     }
   }
 
@@ -146,7 +163,7 @@ final class ServerProcess implements AutoCloseable {
         return matchedLine;
       }
       nextLine = lineCount;
-      this.waitForMoreOutput(deadline, timeout);
+      this.waitForMoreOutput(fromLine, deadline, timeout);
     }
   }
 
@@ -160,17 +177,31 @@ final class ServerProcess implements AutoCloseable {
     return Optional.empty();
   }
 
-  private void waitForMoreOutput(final long deadline, final Duration timeout) throws InterruptedException {
+  private void waitForMoreOutput(final int fromLine, final long deadline, final Duration timeout) throws InterruptedException {
+    final boolean running = this.process.isAlive() || this.reader.isAlive();
+    if (!running) {
+      final String output = this.joinLastLinesSince(fromLine);
+      final String message = "The server stopped before it printed the expected line!%n%s".formatted(output);
+      throw new AssertionError(message);
+    }
+
     final long now = System.nanoTime();
     final long remaining = deadline - now;
-    final boolean running = this.process.isAlive() || this.reader.isAlive();
-    if (remaining <= 0 || !running) {
-      final String message = "The server took longer than %s to print the expected line!".formatted(timeout);
+    if (remaining <= 0) {
+      final String output = this.joinLastLinesSince(fromLine);
+      final String message = "The server took longer than %s to print the expected line!%n%s".formatted(timeout, output);
       throw new AssertionError(message);
     }
 
     final long waitNanoseconds = Math.min(remaining, POLL_INTERVAL_NANOSECONDS);
     TimeUnit.NANOSECONDS.timedWait(this.lines, waitNanoseconds);
+  }
+
+  private String joinLastLinesSince(final int fromLine) {
+    final int lineCount = this.lines.size();
+    final int firstReportedLine = Math.max(fromLine, lineCount - REPORTED_LINE_LIMIT);
+    final List<String> reportedLines = this.lines.subList(firstReportedLine, lineCount);
+    return String.join(System.lineSeparator(), reportedLines);
   }
 
   int awaitExit(final Duration timeout) throws InterruptedException {

@@ -59,8 +59,10 @@ import me.brandonli.mcav.testing.LocalHttpServer;
 import me.brandonli.mcav.testing.TestMedia;
 import me.brandonli.mcav.utils.http.DownloadException;
 import org.bytedeco.javacpp.BytePointer;
+import org.bytedeco.javacpp.indexer.UByteIndexer;
 import org.bytedeco.javacv.Frame;
 import org.bytedeco.opencv.global.opencv_core;
+import org.bytedeco.opencv.global.opencv_imgcodecs;
 import org.bytedeco.opencv.global.opencv_imgproc;
 import org.bytedeco.opencv.opencv_core.Mat;
 import org.bytedeco.opencv.opencv_core.Rect;
@@ -82,8 +84,53 @@ final class MatImageBufferTest {
   private static final String HEADER_ONLY_FILE_NAME = "header-only.ppm";
   private static final String TOO_TALL_FILE_NAME = "too-tall.pbm";
   private static final String MISSING_FILE_NAME = "missing.png";
+  private static final String ORIENTED_FILE_NAME = "oriented.jpg";
+
+  private static final String RGBA_FILE_NAME = "rgba.png";
+  private static final String RGB_FILE_NAME = "rgb.png";
+  private static final String GRAY_FILE_NAME = "gray.png";
+  private static final String SIXTEEN_BIT_RGBA_FILE_NAME = "sixteen-bit-rgba.png";
 
   private static final String ENCODED_FORMAT = "png";
+
+  private static final byte[] EXIF_ORIENTATION_SEGMENT = {
+    (byte) 0xFF,
+    (byte) 0xE1,
+    0x00,
+    0x22,
+    'E',
+    'x',
+    'i',
+    'f',
+    0x00,
+    0x00,
+    0x4D,
+    0x4D,
+    0x00,
+    0x2A,
+    0x00,
+    0x00,
+    0x00,
+    0x08,
+    0x00,
+    0x01,
+    0x01,
+    0x12,
+    0x00,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  };
 
   private static final String USER_HOME_PROPERTY = "user.home";
 
@@ -107,6 +154,8 @@ final class MatImageBufferTest {
   private static final int FIRST_COLOR_RGB = 0x123456;
 
   private static final double CHANNEL_MAXIMUM = 255.0;
+
+  private static final int TRANSLUCENT_ALPHA = 96;
 
   private static final int RED_MASK = 0xFF0000;
   private static final int GREEN_MASK = 0xFF00;
@@ -259,6 +308,168 @@ final class MatImageBufferTest {
     this.assertDownloadFailure();
     assertThrowsWhileOpening(NullPointerException.class, () -> ImageBuffer.path(null));
     assertThrowsWhileOpening(NullPointerException.class, () -> ImageBuffer.uri(null));
+  }
+
+  @Test
+  void shouldTurnAnImageFileByItsExifOrientation() throws IOException {
+    final BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
+    final byte[] encoded = Images.encode(image, "jpg");
+    final ByteBuffer oriented = ByteBuffer.allocate(encoded.length + EXIF_ORIENTATION_SEGMENT.length);
+    oriented.put(encoded, 0, 2);
+    oriented.put(EXIF_ORIENTATION_SEGMENT);
+    oriented.put(encoded, 2, encoded.length - 2);
+
+    final byte[] bytes = oriented.array();
+    final Path file = this.directory.resolve(ORIENTED_FILE_NAME);
+    Files.write(file, bytes);
+
+    try (final ImageBuffer fromFile = ImageBuffer.path(FileSource.path(file))) {
+      final int width = fromFile.getWidth();
+      final int height = fromFile.getHeight();
+      assertEquals(1, width);
+      assertEquals(2, height);
+    }
+  }
+
+  @Test
+  void shouldReadBgraAndKeepColorAndAlphaFromRgbaPngs() throws IOException {
+    final BufferedImage source = new BufferedImage(SMALL_IMAGE_SIZE, 1, BufferedImage.TYPE_INT_ARGB);
+    source.setRGB(0, 0, 0x60123456);
+    source.setRGB(1, 0, 0x00ABCDEF);
+    final byte[] encoded = Images.encode(source, ENCODED_FORMAT);
+    final Path file = this.directory.resolve(RGBA_FILE_NAME);
+    Files.write(file, encoded);
+    final Mat image = MatImageBuffer.readBgra(FileSource.path(file));
+    try {
+      final int type = image.type();
+      final int[] translucent = this.bgraAt(image, 0, 0);
+      final int[] transparent = this.bgraAt(image, 1, 0);
+      final int[] expectedTranslucent = { 0x56, 0x34, 0x12, TRANSLUCENT_ALPHA };
+      final int[] expectedTransparent = { 0xEF, 0xCD, 0xAB, 0 };
+      assertEquals(opencv_core.CV_8UC4, type);
+      assertArrayEquals(expectedTranslucent, translucent);
+      assertArrayEquals(expectedTransparent, transparent);
+    } finally {
+      image.release();
+    }
+  }
+
+  @Test
+  void shouldReadBgraWithOpaqueAlphaFromRgbPngs() throws IOException {
+    final BufferedImage source = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+    source.setRGB(0, 0, RED);
+    final byte[] encoded = Images.encode(source, ENCODED_FORMAT);
+    final Path file = this.directory.resolve(RGB_FILE_NAME);
+    Files.write(file, encoded);
+    final Mat image = MatImageBuffer.readBgra(FileSource.path(file));
+    try {
+      final int type = image.type();
+      final int[] pixel = this.bgraAt(image, 0, 0);
+      final int[] expected = { 0, 0, (int) CHANNEL_MAXIMUM, (int) CHANNEL_MAXIMUM };
+      assertEquals(opencv_core.CV_8UC4, type);
+      assertArrayEquals(expected, pixel);
+    } finally {
+      image.release();
+    }
+  }
+
+  @Test
+  void shouldReadBgraWithOpaqueAlphaFromGrayPngs() throws IOException {
+    final BufferedImage source = new BufferedImage(1, 1, BufferedImage.TYPE_BYTE_GRAY);
+    final WritableRaster raster = source.getRaster();
+    raster.setSample(0, 0, 0, 73);
+    final byte[] encoded = Images.encode(source, ENCODED_FORMAT);
+    final Path file = this.directory.resolve(GRAY_FILE_NAME);
+    Files.write(file, encoded);
+    final Mat image = MatImageBuffer.readBgra(FileSource.path(file));
+    try {
+      final int type = image.type();
+      final int[] pixel = this.bgraAt(image, 0, 0);
+      final int[] expected = { 73, 73, 73, (int) CHANNEL_MAXIMUM };
+      assertEquals(opencv_core.CV_8UC4, type);
+      assertArrayEquals(expected, pixel);
+    } finally {
+      image.release();
+    }
+  }
+
+  @Test
+  void shouldReadBgraAndScaleSixteenBitColorAndAlphaToEightBits() {
+    final Path file = this.directory.resolve(SIXTEEN_BIT_RGBA_FILE_NAME);
+    final String fileName = file.toString();
+    try (
+      final Scalar color = new Scalar(65_535.0, 0.0, TRANSLUCENT_ALPHA * 257.0, TRANSLUCENT_ALPHA * 257.0);
+      final Mat source = new Mat(1, 1, opencv_core.CV_16UC4, color)
+    ) {
+      final boolean written = opencv_imgcodecs.imwrite(fileName, source);
+      assertTrue(written);
+    }
+
+    final Mat image = MatImageBuffer.readBgra(FileSource.path(file));
+    try {
+      final int type = image.type();
+      final int[] pixel = this.bgraAt(image, 0, 0);
+      final int[] expected = { (int) CHANNEL_MAXIMUM, 0, TRANSLUCENT_ALPHA, TRANSLUCENT_ALPHA };
+      assertEquals(opencv_core.CV_8UC4, type);
+      assertArrayEquals(expected, pixel);
+    } finally {
+      image.release();
+    }
+  }
+
+  private int[] bgraAt(final Mat image, final int column, final int row) {
+    try (final UByteIndexer indexer = image.createIndexer()) {
+      return new int[] {
+        indexer.get(row, column, 0),
+        indexer.get(row, column, 1),
+        indexer.get(row, column, 2),
+        indexer.get(row, column, 3),
+      };
+    }
+  }
+
+  @Test
+  void shouldRefuseToReadBgraFromUnsupportedOrMissingFiles() throws IOException {
+    final Path notAnImage = this.directory.resolve(TEXT_FILE_NAME);
+    Files.writeString(notAnImage, "not an image");
+    final FileSource invalid = FileSource.path(notAnImage);
+    final Path missing = this.directory.resolve(MISSING_FILE_NAME);
+    final FileSource absent = FileSource.path(missing);
+    assertThrowsWhileOpening(IllegalArgumentException.class, () -> MatImageBuffer.readBgra(invalid));
+    assertThrowsWhileOpening(IllegalArgumentException.class, () -> MatImageBuffer.readBgra(absent));
+  }
+
+  @Test
+  void shouldRefuseToReadBgraFromAnImageWhosePictureIsMissingAfterAValidHeader() throws IOException {
+    final byte[] headerOnly = "P6\n4 4\n255\n".getBytes(StandardCharsets.US_ASCII);
+    final Path file = this.directory.resolve(HEADER_ONLY_FILE_NAME);
+    Files.write(file, headerOnly);
+    final IllegalArgumentException fromFile = assertThrowsWhileOpening(IllegalArgumentException.class, () ->
+      MatImageBuffer.readBgra(FileSource.path(file))
+    );
+    final String fileMessage = fromFile.getMessage();
+    final String expected = UNSUPPORTED_FILE_MESSAGE.formatted(file);
+    assertEquals(expected, fileMessage);
+  }
+
+  @Test
+  void shouldRefuseToReadBgraFromAnImageThatDeclaresMorePixelsThanTheLimit() throws IOException {
+    final BufferedImage source = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+    final byte[] png = Images.encode(source, ENCODED_FORMAT);
+    final Path file = this.directory.resolve(RGB_FILE_NAME);
+    Files.write(file, png);
+    final String expected = "Image size 16x16 exceeds the limit of 255 pixels that the system property mcav.image.maximum_pixels sets!";
+    final String previous = System.getProperty(DeclaredImageSize.MAXIMUM_PIXELS_PROPERTY);
+    System.setProperty(DeclaredImageSize.MAXIMUM_PIXELS_PROPERTY, "255");
+    try {
+      final IllegalArgumentException fromFile = assertThrowsWhileOpening(IllegalArgumentException.class, () ->
+        MatImageBuffer.readBgra(FileSource.path(file))
+      );
+      final String fileMessage = fromFile.getMessage();
+      assertEquals(expected, fileMessage);
+    } finally {
+      restoreMaximumPixels(previous);
+    }
   }
 
   @Test
@@ -539,6 +750,33 @@ final class MatImageBufferTest {
     assertEquals(List.of(), released, "an eight-bit matrix needs no copy, and the caller's matrix is not released");
 
     bgr.release();
+    source.release();
+  }
+
+  @Test
+  void shouldReleaseTheSourceOfAConvertedBgraMat() {
+    final Mat source = new Mat(1, 1, opencv_core.CV_16UC4);
+    final List<Mat> released = new ArrayList<>();
+    final Mat bgra = MatImageBuffer.toEightBitBgra(source, released::add);
+    final int count = released.size();
+    assertEquals(1, count);
+
+    final Mat releasedSource = released.getFirst();
+    assertSame(source, releasedSource, "the source is released after its eight-bit copy");
+    assertNotSame(source, bgra, "the returned matrix is the eight-bit copy");
+
+    bgra.release();
+    source.release();
+  }
+
+  @Test
+  void shouldReleaseNothingOfAnEightBitBgraMat() {
+    final Mat source = new Mat(1, 1, opencv_core.CV_8UC4);
+    final List<Mat> released = new ArrayList<>();
+    final Mat bgra = MatImageBuffer.toEightBitBgra(source, released::add);
+    assertEquals(List.of(), released, "an eight-bit BGRA matrix needs no copy or release");
+
+    bgra.release();
     source.release();
   }
 

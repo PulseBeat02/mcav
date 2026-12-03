@@ -69,6 +69,9 @@ final class VlcReleaseTest {
   private static final String WINDOWS_JAVA_EXECUTABLE = "java.exe";
   private static final String JAVA_EXECUTABLE = "java";
 
+  private static final String STEP_PREFIX = "step: ";
+  private static final String START_STEP = "start";
+
   private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
 
   @BeforeAll
@@ -186,10 +189,17 @@ final class VlcReleaseTest {
 
     drain.join(TimeUnit.SECONDS.toMillis(10));
     final String text = output.toString(StandardCharsets.UTF_8);
-    assertTrue(exited, "the playback JVM finished in time: %s".formatted(text));
+    final String lastStep = findLastStep(text);
+    final String stuckMessage = "After step \"%s\", the playback JVM did not finish within %s minutes!%n%s".formatted(
+      lastStep,
+      PLAYBACK_TIMEOUT_MINUTES,
+      text
+    );
+    assertTrue(exited, stuckMessage);
 
     final int exitValue = process.exitValue();
-    assertEquals(0, exitValue, text);
+    final String failureMessage = "After step \"%s\", the playback JVM failed!%n%s".formatted(lastStep, text);
+    assertEquals(0, exitValue, failureMessage);
 
     return text;
   }
@@ -200,5 +210,14 @@ final class VlcReleaseTest {
     } catch (final IOException exception) {
       throw new UncheckedIOException(exception);
     }
+  }
+
+  private static String findLastStep(final String text) {
+    final List<String> steps = text
+      .lines()
+      .filter(line -> line.startsWith(STEP_PREFIX))
+      .map(line -> line.substring(STEP_PREFIX.length()))
+      .toList();
+    return steps.isEmpty() ? START_STEP : steps.getLast();
   }
 }

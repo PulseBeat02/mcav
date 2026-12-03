@@ -139,11 +139,16 @@ the server, so the `DEVICE` player needs the permission `mcav.command.video.devi
 shows the name the system gives the device; on Windows and macOS the list tries the numbers 0 to 7, which briefly opens
 every device there is.
 
-When a video cannot be played, the command tells you why without a stack trace in the console: the source is not a
-file on the server, a URL, a device index or an FFmpeg input, the player cannot open it, or yt-dlp cannot resolve the
-web page. An empty source gets `Invalid MRL!`, as for the image commands. Any other failure while starting, such as a
-yt-dlp that cannot be installed, is logged with its stack trace, and the command tells you that the console has the
-details.
+When a video cannot be played, the command tells you why without a stack trace in the console: the source is not a file
+on the server, a URL, a device index or an FFmpeg input, a player other than `DEVICE` gets a device number, the player
+cannot open it, or yt-dlp cannot resolve the web page. A directory or a device such as `/dev/video0` is not a file on
+the server, and a URL is one whose scheme is `http`, `https` or `rtsp`. An empty source gets `Invalid MRL!`, as for the
+image commands. Any other failure while starting, such as a yt-dlp that cannot be installed, is logged with its stack
+trace, and the command tells you that the console has the details.
+
+If your video fails after it starts playing, you receive
+`An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
+the console if you started it there. The server log keeps the error and its stack trace.
 
 | Command         | `/mcav video release`                                     |
 |-----------------|-----------------------------------------------------------|
@@ -475,7 +480,7 @@ They have no sound. Stream files live in the plugin's `mcv2` folder; a name that
 | Permission                                | `mcav.command.mcv2.encode`                                                                             |
 | Description                               | Encodes a video file into a stream file ahead of time, on the encoder threads every MCV2 screen shares, telling you the progress every thirty seconds. One encode runs at a time |
 | Arguments                                 |                                                                                                        |
-| &nbsp;&nbsp;&nbsp;&nbsp;`file`            | The video file on the server                                                                           |
+| &nbsp;&nbsp;&nbsp;&nbsp;`file`            | The video file on the server, a regular file; a directory or a device is refused                       |
 | &nbsp;&nbsp;&nbsp;&nbsp;`output`          | The stream file to write in the plugin's `mcv2` folder; an existing one is replaced when the encode ends |
 | &nbsp;&nbsp;&nbsp;&nbsp;`resolution`      | The video size in `<width>x<height>` format (example, 1280x720)                                        |
 | &nbsp;&nbsp;&nbsp;&nbsp;`preset`          | The encoder preset, usually `DEFAULT`, the best picture for its bandwidth; `FAST` is faster |
@@ -539,7 +544,8 @@ filter is bounded by what the command shows; every argument is bounded too.
 
 An overlay is read only from `plugins/MCAV/overlays`, by a name of letters, digits, `-` and `_`: never a path or a URL a
 player types, and a link in the folder is not followed. The file may be at most 4 MiB, and a picture larger than 1024
-pixels on a side is scaled down to that. The server owner puts the overlays there.
+pixels on a side is scaled down to that. The PNG's translucent and transparent pixels let the video show through. The
+server owner puts the overlays there.
 
 The library has more filters than the plugin offers. Left out: face detection (it needs an OpenCV classifier model the
 plugin does not ship, and runs a classifier over every frame); resize and transpose (the command's resolution already
@@ -605,8 +611,9 @@ gigabytes of memory. Start the server with `-Dmcav.image.maximum_pixels=<pixels>
 
 When an image cannot be shown, the command tells you why without a stack trace in the console: the source is not a file
 on the server or a URL, the file is not a supported image or is over the pixel limit, the download fails or the server
-answers with an error status, or the downloaded file is not an image. An empty source, an animated GIF, a capture
-device and an FFmpeg input get `Invalid MRL!`.
+answers with an error status, or the downloaded file is not an image. A directory or a device such as `/dev/video0` is
+not a file on the server, and a URL is one whose scheme is `http`, `https` or `rtsp`. An empty source, an animated GIF,
+a capture device and an FFmpeg input get `Invalid MRL!`.
 
 | Command         | `/mcav image release`                                     |
 |-----------------|-----------------------------------------------------------|

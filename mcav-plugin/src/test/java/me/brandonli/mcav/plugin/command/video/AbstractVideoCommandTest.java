@@ -127,7 +127,7 @@ final class AbstractVideoCommandTest {
   private static final int VIDEO_WIDTH = 640;
   private static final int VIDEO_HEIGHT = 360;
 
-  private static final String MRL = "0";
+  private static final String MRL = "https://example.com/videos/clip.mp4";
   private static final String DEVICE_MRL = "2";
   private static final String DEVICE_NAME = "camera";
 
@@ -143,6 +143,13 @@ final class AbstractVideoCommandTest {
   private static final String WEBM_VIDEO_FILE_NAME = "clip.webm";
 
   private static final String NATIVE_START_FAILURE_MESSAGE = "native start!";
+
+  private static final String PLAYBACK_FAILURE_REPORT = "Unexpected error while decoding media.";
+
+  private static final String PLAYBACK_FAILURE_NOTICE = "An error occurred while playing the video. The console has the details!";
+
+  private static final String UNRECOGNIZED_SOURCE_REASON =
+    "Video %s is not a file on the server, a URL, a device index or an FFmpeg input!";
 
   private static final String FATAL_FAILURE_MESSAGE = "fatal sentinel!";
 
@@ -452,6 +459,19 @@ final class AbstractVideoCommandTest {
     this.play(PlayerArgument.DEVICE, AudioArgument.NONE, DEVICE_MRL, "");
 
     this.assertSenderReceived(Message.DEVICE_UNLISTED.build(DEVICE_MRL));
+    this.assertNotStarting();
+    this.videoPlayers.verifyNoInteractions();
+  }
+
+  @Test
+  void shouldRefuseADeviceNumberForAPlayerOtherThanDevice() {
+    when(this.sender.hasPermission(CaptureDevices.PERMISSION)).thenReturn(true);
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, DEVICE_MRL, "");
+    this.play(PlayerArgument.VLC, AudioArgument.NONE, DEVICE_MRL, "");
+
+    final String reason = "Device number %s plays only with the DEVICE player!".formatted(DEVICE_MRL);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable, unavailable);
     this.assertNotStarting();
     this.videoPlayers.verifyNoInteractions();
   }
@@ -839,6 +859,40 @@ final class AbstractVideoCommandTest {
   }
 
   @Test
+  void shouldRefuseADirectory() {
+    final String source = this.folder.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, source, "");
+
+    final String reason = UNRECOGNIZED_SOURCE_REASON.formatted(source);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.manager, never()).clearCurrentVideo();
+
+    final boolean noDisplay = this.command.resolutions.isEmpty();
+    assertTrue(noDisplay);
+    verify(this.player, never()).start(any());
+    verify(this.player, never()).start(any(), any());
+    this.assertNotStarting();
+  }
+
+  @Test
+  void shouldRefuseAUrlOfAnotherScheme() {
+    final String source = "cache://localhost/tmp/feed.mp4";
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, source, "");
+
+    final String reason = UNRECOGNIZED_SOURCE_REASON.formatted(source);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.manager, never()).clearCurrentVideo();
+
+    final boolean noDisplay = this.command.resolutions.isEmpty();
+    assertTrue(noDisplay);
+    verify(this.player, never()).start(any());
+    verify(this.player, never()).start(any(), any());
+    this.assertNotStarting();
+  }
+
+  @Test
   void shouldRefuseAnEmptySourceWithoutStoppingTheCurrentVideo() {
     this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, "", "");
 
@@ -909,6 +963,20 @@ final class AbstractVideoCommandTest {
     verify(this.hologram, never()).start();
     verify(this.sender, never()).sendMessage(any(Component.class));
     this.assertNotStarting();
+  }
+
+  @Test
+  void shouldReportTheStartWhileTheGenerationItBeganIsCurrent() throws IOException {
+    final long generation = 2L;
+    when(this.manager.beginStart()).thenReturn(generation);
+    when(this.manager.isCurrent(ArgumentMatchers.anyLong())).thenReturn(false);
+    when(this.manager.isCurrent(generation)).thenReturn(true);
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+
+    final Component started = Message.START_VIDEO.build();
+    this.assertSenderReceived(started);
   }
 
   @Test
@@ -987,6 +1055,105 @@ final class AbstractVideoCommandTest {
 
     final boolean logged = output.contains(ERROR_LEVEL) && output.contains(STACK_FRAME) && output.contains(message);
     assertTrue(logged, output);
+  }
+
+  @Test
+  void shouldTellTheSenderWhenPlaybackFailsAfterItStarted() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  private void assertSenderReceivedOnlyStartText() {
+    final List<String> messages = Components.receivedText(this.sender);
+    final String started = Components.plain(Message.START_VIDEO.build());
+    final List<String> expected = List.of(started);
+    assertEquals(expected, messages);
+  }
+
+  private void reportPlaybackFailureOnAnotherThread() throws InterruptedException {
+    final Thread reporter = new Thread(this::reportPlaybackFailure);
+    reporter.start();
+    reporter.join();
+  }
+
+  private void reportPlaybackFailure() {
+    this.exceptionHandler.accept(PLAYBACK_FAILURE_REPORT, new IllegalStateException("decoder failed!"));
+  }
+
+  private void assertSenderReceivedStartThenFailureNotice() {
+    final List<String> messages = Components.receivedText(this.sender);
+    final String started = Components.plain(Message.START_VIDEO.build());
+    final List<String> expected = List.of(started, PLAYBACK_FAILURE_NOTICE);
+    assertEquals(expected, messages);
+  }
+
+  @Test
+  void shouldTellTheSenderOnlyOnceWhenPlaybackFailsTwice() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+    this.reportPlaybackFailureOnAnotherThread();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  @Test
+  void shouldNotTellTheSenderAfterThePlayWasReleased() throws IOException, InterruptedException {
+    TestServer.resetWithDeferredTasks();
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+
+    this.reportPlaybackFailureOnAnotherThread();
+    when(this.manager.isCurrent(ArgumentMatchers.anyLong())).thenReturn(false);
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedOnlyStartText();
+  }
+
+  @Test
+  void shouldTellTheSenderWhenPlaybackFailsOnAnotherThreadWhileTheStartRuns() throws IOException {
+    TestServer.resetWithDeferredTasks();
+    when(this.player.start(any())).thenAnswer(this::startWithPlaybackFailureOnAnotherThread);
+    final Path file = this.createVideoFile();
+    final String mrl = file.toString();
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, mrl, "");
+    TestServer.runPendingTasks();
+    TestServer.runPendingTasks();
+
+    this.assertSenderReceivedStartThenFailureNotice();
+  }
+
+  private boolean startWithPlaybackFailureOnAnotherThread(final InvocationOnMock invocation) throws InterruptedException {
+    this.reportPlaybackFailureOnAnotherThread();
+
+    return true;
   }
 
   @Test

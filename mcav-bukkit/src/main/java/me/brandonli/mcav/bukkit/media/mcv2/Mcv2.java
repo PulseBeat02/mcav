@@ -393,7 +393,7 @@ public final class Mcv2 {
     final double base = settings.getLambda();
     final double lambda = Math.min(this.motionLambda.lambda(base), Double.MAX_VALUE);
     final Mcv2FrameKind kind = predictable ? Mcv2FrameKind.PREDICTED : Mcv2FrameKind.KEYFRAME;
-    final FrameRequest request = new FrameRequest(sourcePixels, width, height, frameId, started, settings, lambda);
+    final FrameRequest request = new FrameRequest(sourcePixels, width, height, frameId, started, settings, lambda, kind);
     return this.beginFrame(request, kind);
   }
 
@@ -405,6 +405,7 @@ public final class Mcv2 {
     final long started = request.started();
     final Settings settings = request.settings();
     final double lambda = request.lambda();
+    final Mcv2FrameKind planned = request.planned();
     final boolean fast = settings.isFast();
     final boolean keyframe = kind == Mcv2FrameKind.KEYFRAME;
     final byte @Nullable [] keyframeReference = this.keyframeReference;
@@ -447,7 +448,8 @@ public final class Mcv2 {
       keyframe,
       searched.leaves,
       searchedLambda,
-      nanoseconds
+      nanoseconds,
+      planned
     );
     this.recordFrame(frame, searched, frameId, pending);
 
@@ -586,7 +588,14 @@ public final class Mcv2 {
     pending.finished = true;
 
     final long nanoseconds = pending.nanoseconds + System.nanoTime() - started;
-    final Statistics result = Statistics.of(pending.data.length, pending.keyframe, pending.leaves, nanoseconds, pending.lambda);
+    final Statistics result = Statistics.of(
+      pending.data.length,
+      pending.keyframe,
+      pending.leaves,
+      nanoseconds,
+      pending.lambda,
+      pending.planned
+    );
     this.statistics = result;
 
     return new Encoded(pending.data, result);
@@ -1524,17 +1533,26 @@ public final class Mcv2 {
     private final int leaves;
     private final long nanoseconds;
     private final double lambda;
+    private final Mcv2FrameKind plannedKind;
 
-    private Statistics(final int bytes, final boolean keyframe, final int leaves, final long nanoseconds, final double lambda) {
+    private Statistics(
+      final int bytes,
+      final boolean keyframe,
+      final int leaves,
+      final long nanoseconds,
+      final double lambda,
+      final Mcv2FrameKind plannedKind
+    ) {
       this.bytes = bytes;
       this.keyframe = keyframe;
       this.leaves = leaves;
       this.nanoseconds = nanoseconds;
       this.lambda = lambda;
+      this.plannedKind = plannedKind;
     }
 
     /**
-     * Returns the measurements of one frame.
+     * Returns the measurements of one frame with the planned kind set to the frame's own kind.
      *
      * @param bytes       the encoded frame length
      * @param keyframe    whether the frame decodes independently
@@ -1545,7 +1563,34 @@ public final class Mcv2 {
      * @since 1.0.0
      */
     public static Statistics of(final int bytes, final boolean keyframe, final int leaves, final long nanoseconds, final double lambda) {
-      return new Statistics(bytes, keyframe, leaves, nanoseconds, lambda);
+      final Mcv2FrameKind plannedKind = keyframe ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
+      return of(bytes, keyframe, leaves, nanoseconds, lambda, plannedKind);
+    }
+
+    /**
+     * Returns the measurements of one frame with the given planned kind.
+     *
+     * @param bytes       the encoded frame length
+     * @param keyframe    whether the frame decodes independently
+     * @param leaves      the number of chosen leaves, including absent roots
+     * @param nanoseconds the elapsed search and writing time
+     * @param lambda      the effective lambda, including motion adjustment and any size retries
+     * @param plannedKind the kind the encoder planned for this frame
+     * @return the statistics
+     * @throws NullPointerException if {@code plannedKind} is null
+     * @since 1.0.0
+     */
+    public static Statistics of(
+      final int bytes,
+      final boolean keyframe,
+      final int leaves,
+      final long nanoseconds,
+      final double lambda,
+      final Mcv2FrameKind plannedKind
+    ) {
+      Preconditions.checkNotNull(plannedKind, "Planned kind must not be null!");
+
+      return new Statistics(bytes, keyframe, leaves, nanoseconds, lambda, plannedKind);
     }
 
     /**
@@ -1599,6 +1644,17 @@ public final class Mcv2 {
     }
 
     /**
+     * Returns the kind the encoder planned for this frame; a keyframe planned as {@link Mcv2FrameKind#PREDICTED}
+     * is a P frame redone as a keyframe because it overflowed its bank.
+     *
+     * @return the kind the encoder planned for this frame
+     * @since 1.0.0
+     */
+    public Mcv2FrameKind getPlannedKind() {
+      return this.plannedKind;
+    }
+
+    /**
      * Returns whether {@code other} is a statistics with the same parts.
      *
      * @param other the object to compare with
@@ -1620,7 +1676,8 @@ public final class Mcv2 {
         this.keyframe == statistics.keyframe &&
         this.leaves == statistics.leaves &&
         this.nanoseconds == statistics.nanoseconds &&
-        Double.compare(this.lambda, statistics.lambda) == 0
+        Double.compare(this.lambda, statistics.lambda) == 0 &&
+        this.plannedKind == statistics.plannedKind
       );
     }
 
@@ -1632,7 +1689,7 @@ public final class Mcv2 {
      */
     @Override
     public int hashCode() {
-      return Objects.hash(this.bytes, this.keyframe, this.leaves, this.nanoseconds, this.lambda);
+      return Objects.hash(this.bytes, this.keyframe, this.leaves, this.nanoseconds, this.lambda, this.plannedKind);
     }
 
     /**
@@ -1649,6 +1706,7 @@ public final class Mcv2 {
         .add("leaves", this.leaves)
         .add("nanoseconds", this.nanoseconds)
         .add("lambda", this.lambda)
+        .add("plannedKind", this.plannedKind)
         .toString();
     }
   }
@@ -1770,6 +1828,7 @@ public final class Mcv2 {
     private final int leaves;
     private final double lambda;
     private final long nanoseconds;
+    private final Mcv2FrameKind planned;
     private volatile boolean finished;
 
     private Pending(
@@ -1781,7 +1840,8 @@ public final class Mcv2 {
       final boolean keyframe,
       final int leaves,
       final double lambda,
-      final long nanoseconds
+      final long nanoseconds,
+      final Mcv2FrameKind planned
     ) {
       this.owner = owner;
       this.data = data;
@@ -1792,6 +1852,7 @@ public final class Mcv2 {
       this.leaves = leaves;
       this.lambda = lambda;
       this.nanoseconds = nanoseconds;
+      this.planned = planned;
     }
 
     /**
@@ -2058,7 +2119,16 @@ public final class Mcv2 {
   }
 
   @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
-  private record FrameRequest(byte[] sourcePixels, int width, int height, long frameId, long started, Settings settings, double lambda) {}
+  private record FrameRequest(
+    byte[] sourcePixels,
+    int width,
+    int height,
+    long frameId,
+    long started,
+    Settings settings,
+    double lambda,
+    Mcv2FrameKind planned
+  ) {}
 
   @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
   private record LimitedSearch(SearchResult searched, byte[] data, double lambda) {}

@@ -17,6 +17,7 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.when;
 import java.nio.ByteBuffer;
 import me.brandonli.mcav.media.image.ImageBuffer;
 import me.brandonli.mcav.testing.Images;
+import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.opencv.global.opencv_core;
 import org.bytedeco.opencv.global.opencv_imgproc;
 import org.bytedeco.opencv.opencv_core.Mat;
@@ -303,6 +305,71 @@ final class DrawingFiltersTest {
   }
 
   @Test
+  void shouldBlendItsOwnCopyOfABgraOverlay() {
+    final Mat overlay = new Mat(1, OVERLAY_SIZE, opencv_core.CV_8UC4);
+    final byte[] pixels = { 0, 0, (byte) CHANNEL_MAXIMUM, 96, 0, (byte) CHANNEL_MAXIMUM, 0, 0 };
+    final BytePointer data = overlay.data();
+    data.put(pixels);
+    final OverlayImageFilter filter;
+    try {
+      filter = new OverlayImageFilter(overlay, 0, 0);
+    } finally {
+      overlay.release();
+    }
+
+    try (final ImageBuffer image = Images.solid(OVERLAY_SIZE, 1, BLUE_ARGB)) {
+      final boolean modified = filter.applyFilter(image);
+      final double[] blended = image.getPixel(0, 0);
+      final double[] transparent = image.getPixel(1, 0);
+      final double[] expectedBlended = { 159.0, 0.0, 96.0 };
+      final double[] expectedTransparent = { CHANNEL_MAXIMUM, 0.0, 0.0 };
+      assertTrue(modified);
+      assertArrayEquals(expectedBlended, blended);
+      assertArrayEquals(expectedTransparent, transparent);
+    }
+  }
+
+  @Test
+  void shouldOverlayBgraImagesClampedToTheFrame() {
+    try (
+      final Scalar red = new Scalar(0.0, 0.0, CHANNEL_MAXIMUM, CHANNEL_MAXIMUM);
+      final Mat overlay = new Mat(OVERLAY_SIZE, OVERLAY_SIZE, opencv_core.CV_8UC4, red);
+      final ImageBuffer image = Images.solid(OVERLAY_FRAME_SIZE, OVERLAY_FRAME_SIZE, BLUE_ARGB)
+    ) {
+      final OverlayImageFilter filter = new OverlayImageFilter(overlay, 3, 3);
+      final boolean modified = filter.applyFilter(image);
+      final int covered = pixelAt(image, 3, 3);
+      final int uncovered = pixelAt(image, 2, 3);
+      assertTrue(modified);
+      assertEquals(RED_ARGB, covered);
+      assertEquals(BLUE_ARGB, uncovered);
+    }
+  }
+
+  @Test
+  void shouldRejectInvalidBgraOverlaysAndOffsets() {
+    try (
+      final Mat bgr = new Mat(1, 1, opencv_core.CV_8UC3);
+      final Mat sixteenBit = new Mat(1, 1, opencv_core.CV_16UC4);
+      final Mat bgra = new Mat(1, 1, opencv_core.CV_8UC4)
+    ) {
+      assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(bgr, 0, 0));
+      assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(sixteenBit, 0, 0));
+      assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(bgra, -1, 0));
+      assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(bgra, 0, -1));
+    }
+
+    assertThrows(NullPointerException.class, () -> new OverlayImageFilter((Mat) null, 0, 0));
+  }
+
+  @Test
+  void shouldRejectAnEmptyBgraOverlay() {
+    try (final Mat empty = new Mat(0, 0, opencv_core.CV_8UC4)) {
+      assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(empty, 0, 0));
+    }
+  }
+
+  @Test
   void shouldOverlayItsOwnCopyOfTheImageAndRejectAReleasedImage() {
     final ImageBuffer overlay = Images.solid(OVERLAY_SIZE, OVERLAY_SIZE, RED_ARGB);
     final OverlayImageFilter filter = new OverlayImageFilter(overlay, 0, 0);
@@ -341,7 +408,7 @@ final class DrawingFiltersTest {
       assertThrows(IllegalArgumentException.class, () -> new OverlayImageFilter(overlay, 0, -1));
     }
 
-    assertThrows(NullPointerException.class, () -> new OverlayImageFilter(null, 0, 0));
+    assertThrows(NullPointerException.class, () -> new OverlayImageFilter((ImageBuffer) null, 0, 0));
   }
 
   @Test

@@ -21,11 +21,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.code_intelligence.jazzer.junit.FuzzTest;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import me.brandonli.mcav.media.source.file.FileSource;
+import org.bytedeco.opencv.global.opencv_core;
+import org.bytedeco.opencv.opencv_core.Mat;
 import org.junit.jupiter.api.Tag;
 
 // Fuzzes image decoding: any bytes become an image of a positive size or are refused with the documented IllegalArgumentException.
 @Tag("fuzz")
 final class ImageDecodeFuzzTest {
+
+  private static final String FILE_PREFIX = "image-decode-";
+  private static final String FILE_SUFFIX = ".png";
 
   @FuzzTest(maxDuration = "30s")
   void shouldDecodeAnImageOrRefuseTheBytes(final byte[] encoded) {
@@ -45,6 +54,37 @@ final class ImageDecodeFuzzTest {
       final int[] pixels = image.getPixels();
       final long expected = (long) width * height;
       assertEquals(expected, pixels.length, "one packed integer per pixel");
+    } finally {
+      image.release();
+    }
+  }
+
+  @FuzzTest(maxDuration = "30s")
+  void shouldDecodeAFileWithItsAlphaOrRefuseIt(final byte[] encoded) throws IOException {
+    final Path file = Files.createTempFile(FILE_PREFIX, FILE_SUFFIX);
+    try {
+      Files.write(file, encoded);
+      this.assertBgraOrRefuseFile(file);
+    } finally {
+      Files.delete(file);
+    }
+  }
+
+  private void assertBgraOrRefuseFile(final Path file) {
+    final Mat image;
+    try {
+      image = MatImageBuffer.readBgra(FileSource.path(file));
+    } catch (final IllegalArgumentException exception) {
+      return;
+    }
+
+    try {
+      final int type = image.type();
+      final int width = image.cols();
+      final int height = image.rows();
+      final boolean positive = width > 0 && height > 0;
+      assertEquals(opencv_core.CV_8UC4, type);
+      assertTrue(positive, () -> "Decoded image dimensions %sx%s must be positive!".formatted(width, height));
     } finally {
       image.release();
     }

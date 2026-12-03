@@ -29,8 +29,8 @@ import me.brandonli.mcav.media.source.uri.UriSourceDetector;
 /**
  * Turns strings entered by users into sources by asking a set of {@link SourceDetector}s.
  *
- * <p>The default detectors recognize existing file or directory paths, URIs with a scheme and host, plain numbers as capture
- * device indices, and {@code format||input} pairs as raw FFmpeg inputs.
+ * <p>The default detectors recognize paths of existing regular files, {@code http}, {@code https} and {@code rtsp}
+ * URIs with a host, plain numbers as capture device indices, and {@code format||input} pairs as raw FFmpeg inputs.
  *
  * {@snippet :
  * final String resource = "videos/intro.mp4";
