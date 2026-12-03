@@ -379,6 +379,19 @@ final class MatImageBufferTest {
   }
 
   @Test
+  void shouldRefuseToReadBgraFromAnImageWhosePictureIsMissingAfterAValidHeader() throws IOException {
+    final byte[] headerOnly = "P6\n4 4\n255\n".getBytes(StandardCharsets.US_ASCII);
+    final Path file = this.directory.resolve(HEADER_ONLY_FILE_NAME);
+    Files.write(file, headerOnly);
+    final IllegalArgumentException fromFile = assertThrowsWhileOpening(IllegalArgumentException.class, () ->
+      MatImageBuffer.readBgra(FileSource.path(file))
+    );
+    final String fileMessage = fromFile.getMessage();
+    final String expected = UNSUPPORTED_FILE_MESSAGE.formatted(file);
+    assertEquals(expected, fileMessage);
+  }
+
+  @Test
   void shouldRefuseAnImageThatDeclaresMorePixelsThanTheLimitBeforeDecodingIt() throws IOException {
     final BufferedImage source = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
     final byte[] png = Images.encode(source, ENCODED_FORMAT);
