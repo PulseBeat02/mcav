@@ -84,6 +84,7 @@ final class MatImageBufferTest {
   private static final String HEADER_ONLY_FILE_NAME = "header-only.ppm";
   private static final String TOO_TALL_FILE_NAME = "too-tall.pbm";
   private static final String MISSING_FILE_NAME = "missing.png";
+  private static final String ORIENTED_FILE_NAME = "oriented.jpg";
 
   private static final String RGBA_FILE_NAME = "rgba.png";
   private static final String RGB_FILE_NAME = "rgb.png";
@@ -91,6 +92,45 @@ final class MatImageBufferTest {
   private static final String SIXTEEN_BIT_RGBA_FILE_NAME = "sixteen-bit-rgba.png";
 
   private static final String ENCODED_FORMAT = "png";
+
+  private static final byte[] EXIF_ORIENTATION_SEGMENT = {
+    (byte) 0xFF,
+    (byte) 0xE1,
+    0x00,
+    0x22,
+    'E',
+    'x',
+    'i',
+    'f',
+    0x00,
+    0x00,
+    0x4D,
+    0x4D,
+    0x00,
+    0x2A,
+    0x00,
+    0x00,
+    0x00,
+    0x08,
+    0x00,
+    0x01,
+    0x01,
+    0x12,
+    0x00,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  };
 
   private static final String USER_HOME_PROPERTY = "user.home";
 
@@ -268,6 +308,27 @@ final class MatImageBufferTest {
     this.assertDownloadFailure();
     assertThrowsWhileOpening(NullPointerException.class, () -> ImageBuffer.path(null));
     assertThrowsWhileOpening(NullPointerException.class, () -> ImageBuffer.uri(null));
+  }
+
+  @Test
+  void shouldTurnAnImageFileByItsExifOrientation() throws IOException {
+    final BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
+    final byte[] encoded = Images.encode(image, "jpg");
+    final ByteBuffer oriented = ByteBuffer.allocate(encoded.length + EXIF_ORIENTATION_SEGMENT.length);
+    oriented.put(encoded, 0, 2);
+    oriented.put(EXIF_ORIENTATION_SEGMENT);
+    oriented.put(encoded, 2, encoded.length - 2);
+
+    final byte[] bytes = oriented.array();
+    final Path file = this.directory.resolve(ORIENTED_FILE_NAME);
+    Files.write(file, bytes);
+
+    try (final ImageBuffer fromFile = ImageBuffer.path(FileSource.path(file))) {
+      final int width = fromFile.getWidth();
+      final int height = fromFile.getHeight();
+      assertEquals(1, width);
+      assertEquals(2, height);
+    }
   }
 
   @Test
