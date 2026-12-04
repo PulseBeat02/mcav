@@ -24,6 +24,7 @@ jobs:
             tasks: :mcav-bukkit:build -x :mcav-bukkit:variableNames
           - name: linux-x64
             os: ubuntu-24.04
+            jcef-natives: true
             tasks: :mcav-plugin:build :mcav-mod:build :mcav-browser:build
           - name: linux-x64-more
             os: ubuntu-24.04
@@ -67,6 +68,7 @@ jobs:
             tasks: *assemble-and-os-gated-tests
           - name: macos-arm64-tests
             os: macos-15
+            jcef-natives: true
             tasks: *os-gated-tests
             macos-tasks: >-
               :mcav-browser:test --rerun
@@ -117,6 +119,13 @@ jobs:
           path: ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/caches/modules-2
           key: gradle-modules-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-modules-${{ runner.os }}-
+
+      - name: Keep the JCEF natives between runs
+        if: matrix.jcef-natives
+        uses: actions/cache@v6
+        with:
+          path: ~/.mcav/cache/jcef
+          key: jcef-natives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcav-browser/src/main/java/me/brandonli/mcav/browser/JcefNatives.java') }}
 
       - name: Install Linux system deps
         if: runner.os == 'Linux'
@@ -727,6 +736,12 @@ jobs:
 
       - *compile-only-build-cache
       - *restore-dependencies
+
+      - name: Keep the JCEF natives between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.mcav/cache/jcef
+          key: jcef-natives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcav-browser/src/main/java/me/brandonli/mcav/browser/JcefNatives.java') }}
 
       - name: Install Linux system deps
         run: |
