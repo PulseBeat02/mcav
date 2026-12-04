@@ -155,8 +155,10 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
    *
    * <p>A video that is not a file on the server, a URL, a device index or an FFmpeg input, that the player cannot open,
    * or whose web page yt-dlp cannot resolve is refused, and the sender is told why, with no stack trace in the console.
-   * So is a web page whose stream yt-dlp reports with a scheme other than {@code http} or {@code https}. Any other
-   * failure while starting is logged with its stack trace, and the sender is told that the console has the details.
+   * So is a web page with neither a video nor an audio stream, or whose stream yt-dlp reports with a scheme other than
+   * {@code http} or {@code https}. Any other failure while starting is logged with its stack trace, and the sender is
+   * told that the console has the details. A web page whose only stream is audio plays that stream alone, as an audio
+   * file does.
    *
    * @param configurationProvider creates the display configuration for the parsed resolution
    * @param sender                who ran the command
@@ -803,17 +805,35 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
 
   private SourceSelection selectStreams(final UriSource page, final UrlParseDump dump) {
     final StrategySelector selector = StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
-    final Format videoFormat = selector.getVideoSource(dump);
-    final UriSource video = videoFormat.toUriSource();
-    this.checkWebStream(page, video);
-
     final FormatStrategy audioStrategy = selector.getAudioStrategy();
     final Optional<Format> separateAudio = audioStrategy.select(dump);
     final @Nullable Format separateFormat = separateAudio.orElse(null);
+    final FormatStrategy videoStrategy = selector.getVideoStrategy();
+    final Optional<Format> videoStream = videoStrategy.select(dump);
+    final @Nullable Format videoFormat = videoStream.orElse(null);
+    if (videoFormat == null) {
+      return this.selectAudioOnly(page, separateFormat, dump);
+    }
+
+    final UriSource video = videoFormat.toUriSource();
+    this.checkWebStream(page, video);
+
     final Format audioFormat = separateFormat == null ? videoFormat : separateFormat;
     final UriSource audio = audioFormat.toUriSource();
     this.checkWebStream(page, audio);
     return new SourceSelection(video, audio, dump);
+  }
+
+  private SourceSelection selectAudioOnly(final UriSource page, final @Nullable Format audioFormat, final UrlParseDump dump) {
+    if (audioFormat == null) {
+      final URI pageUri = page.getUri();
+      final String message = "Web page %s has no video or audio stream!".formatted(pageUri);
+      throw new MediaUnavailableException(message);
+    }
+
+    final UriSource audio = audioFormat.toUriSource();
+    this.checkWebStream(page, audio);
+    return new SourceSelection(audio, null, dump);
   }
 
   // the page chooses the stream URLs, and FFmpeg and VLC would open server files or local services too

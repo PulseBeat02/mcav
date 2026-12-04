@@ -141,10 +141,14 @@ every device there is.
 
 When a video cannot be played, the command tells you why without a stack trace in the console: the source is not a file
 on the server, a URL, a device index or an FFmpeg input, a player other than `DEVICE` gets a device number, the player
-cannot open it, or yt-dlp cannot resolve the web page. A directory or a device such as `/dev/video0` is not a file on
-the server, and a URL is one with a host whose scheme is `http`, `https` or `rtsp`. An empty source gets `Invalid MRL!`,
-as for the image commands. Any other failure while starting, such as a yt-dlp that cannot be installed, is logged with
-its stack trace, and the command tells you that the console has the details.
+cannot open it, or yt-dlp cannot resolve the web page, or yt-dlp reports neither a video nor an audio stream of it. A
+directory or a device such as `/dev/video0` is not a file on the server, and a URL is one with a host whose scheme is
+`http`, `https` or `rtsp`. An empty source gets `Invalid MRL!`, as for the image commands. Any other failure while
+starting, such as a yt-dlp that cannot be installed, is logged with its stack trace, and the command tells you that the
+console has the details.
+
+A source with no video stream, such as an audio file or a web page whose only stream is audio, plays its sound through
+the audio output and draws no picture. With the audio output `NONE` you neither see nor hear it.
 
 If your video fails after it starts playing, you receive
 `An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in

@@ -633,8 +633,10 @@ final class AbstractVideoCommandTest {
     when(audio.toUriSource()).thenReturn(audioSource);
     final FormatStrategy audioStrategy = mock(FormatStrategy.class);
     when(audioStrategy.select(resolved)).thenReturn(Optional.of(audio));
+    final FormatStrategy videoStrategy = mock(FormatStrategy.class);
+    when(videoStrategy.select(resolved)).thenReturn(Optional.of(video));
     final StrategySelector strategies = mock(StrategySelector.class);
-    when(strategies.getVideoSource(resolved)).thenReturn(video);
+    when(strategies.getVideoStrategy()).thenReturn(videoStrategy);
     when(strategies.getAudioStrategy()).thenReturn(audioStrategy);
 
     return strategies;
@@ -751,6 +753,66 @@ final class AbstractVideoCommandTest {
     }
 
     this.assertRefusedForScheme(scheme);
+    verify(this.player, never()).start(any(), any());
+    this.assertNoErrorLogged(output);
+  }
+
+  @Test
+  void shouldPlayTheAudioStreamAloneWhenThePageHasNoVideo() {
+    final String audioFile = this.createAudioFormat(PAGE_AUDIO_FILE);
+    this.resolveWebPageTo(audioFile);
+
+    final String output;
+    try (final StandardErrorCapture errors = StandardErrorCapture.start()) {
+      this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "");
+      output = errors.getOutput();
+    }
+
+    final Source source = this.verifyStartedWithOneSource();
+    final UriSource uri = assertInstanceOf(UriSource.class, source);
+
+    final URI played = uri.getUri();
+    final URI expected = URI.create(PAGE_AUDIO_FILE);
+    assertEquals(expected, played);
+    verify(this.player, never()).start(any(), any());
+
+    final Component started = Message.START_VIDEO.build();
+    this.assertSenderReceived(started);
+    this.assertNoErrorLogged(output);
+  }
+
+  @Test
+  void shouldRefuseAPageWithNeitherAVideoNorAnAudioStream() {
+    this.resolveWebPageTo();
+
+    final String output;
+    try (final StandardErrorCapture errors = StandardErrorCapture.start()) {
+      this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "");
+      output = errors.getOutput();
+    }
+
+    final String reason = "Web page %s has no video or audio stream!".formatted(WEB_PAGE);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.manager, never()).clearCurrentVideo();
+    this.assertNotStarting();
+    this.assertNoErrorLogged(output);
+  }
+
+  @ParameterizedTest
+  @CsvSource({ "file:///srv/media/clip.m4a, file", "rtsp://127.0.0.1:8554/clip, rtsp" })
+  void shouldRefuseANonWebAudioStreamOfAPageWithoutVideo(final String audioStream, final String scheme) {
+    final String audioFile = this.createAudioFormat(audioStream);
+    this.resolveWebPageTo(audioFile);
+
+    final String output;
+    try (final StandardErrorCapture errors = StandardErrorCapture.start()) {
+      this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "");
+      output = errors.getOutput();
+    }
+
+    this.assertRefusedForScheme(scheme);
+    verify(this.player, never()).start(any());
     verify(this.player, never()).start(any(), any());
     this.assertNoErrorLogged(output);
   }
