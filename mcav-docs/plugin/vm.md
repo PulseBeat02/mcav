@@ -17,10 +17,11 @@ or from the [QEMU website](https://www.qemu.org/download/). Without it the comma
 
 The arguments are the viewers, the size the display is scaled to, the frame rate asked of QEMU (1 to 240), the wall's
 size and first map id, the dithering algorithm, the CPU architecture, the audio output, and QEMU's options, which take
-the rest of the line. Use 128 times the wall's block dimensions to fill it exactly; a smaller picture is centered, and a
-larger one is cropped equally on every side. MCAV does not pass a `--codec mcv2` at the very end to QEMU: it chooses the
-[codec of the wall](commands.md#the-codec-of-a-wall-of-maps). One machine runs at a time; `/mcav vm release` powers it
-off. MCAV picks the fastest accelerator of the machine (KVM, WHPX or HVF) and falls back to software emulation.
+the rest of the line. On a dithered wall, use 128 times the wall's block dimensions to fill it exactly; a smaller
+picture is centered, and a larger one is cropped equally on every side. MCAV does not pass a `--codec mcv2` at the very
+end to QEMU: it chooses the [codec of the wall](commands.md#the-codec-of-a-wall-of-maps). One machine runs at a time;
+`/mcav vm release` powers it off. MCAV picks the fastest accelerator of the machine (KVM, WHPX or HVF) and falls back to
+software emulation.
 
 ## Disk images and options
 
