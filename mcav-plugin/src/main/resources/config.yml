@@ -65,7 +65,7 @@ simple-voice-chat:
 # ======================================================================
 
 # The MCV2 encoder turns video into what the MCV2 resource pack decodes. The MCV2 screens of the server share one
-# set of threads for the parts of an encode that split, and each screen also runs three threads of its own.
+# set of threads that encode every frame, and each screen also runs three threads of its own.
 mcv2:
 
   # How many threads the MCV2 encoders share, from 1 to 256, or 0 for half the processors the server may use (at
