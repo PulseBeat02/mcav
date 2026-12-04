@@ -1453,9 +1453,9 @@ import me.brandonli.mcav.bukkit.resourcepack.provider.PackHosting;
   }
 ```
 
-- `Mcv2.Pool` is the one encoder budget of the server. Every MCV2 encoder uses `Mcv2.Pool.shared()`, so screens share
-  the threads instead of each taking the machine. `setSharedThreads(0)` keeps the default, half the processors; what
-  that buys is in [What it costs to encode](#what-it-costs-to-encode).
+- `Mcv2.Pool` is the one encoder budget of the server. By default, your MCV2 encoders use `Mcv2.Pool.shared()`, so
+  screens share the threads instead of each taking the machine. `setSharedThreads(0)` keeps the default, half the
+  processors; what that buys is in [What it costs to encode](#what-it-costs-to-encode).
 - `Mcv2.installNatives` gives the native kernels a folder to extract their library into; `Mcv2.describeNatives()`
   returns the line to log, such as `native avx2 (linux-x86_64)`. Use your data folder, not a temporary folder, which
   hosted servers often mount without execution. Without a library for the platform, the Java kernels encode the same
