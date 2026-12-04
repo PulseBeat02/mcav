@@ -141,10 +141,14 @@ every device there is.
 
 When a video cannot be played, the command tells you why without a stack trace in the console: the source is not a file
 on the server, a URL, a device index or an FFmpeg input, a player other than `DEVICE` gets a device number, the player
-cannot open it, or yt-dlp cannot resolve the web page. A directory or a device such as `/dev/video0` is not a file on
-the server, and a URL is one with a host whose scheme is `http`, `https` or `rtsp`. An empty source gets `Invalid MRL!`,
-as for the image commands. Any other failure while starting, such as a yt-dlp that cannot be installed, is logged with
-its stack trace, and the command tells you that the console has the details.
+cannot open it, or yt-dlp cannot resolve the web page, or yt-dlp reports neither a video nor an audio stream of it. A
+directory or a device such as `/dev/video0` is not a file on the server, and a URL is one with a host whose scheme is
+`http`, `https` or `rtsp`. An empty source gets `Invalid MRL!`, as for the image commands. Any other failure while
+starting, such as a yt-dlp that cannot be installed, is logged with its stack trace, and the command tells you that the
+console has the details.
+
+A source with no video stream, such as an audio file or a web page whose only stream is audio, plays its sound through
+the audio output and draws no picture. With the audio output `NONE` you neither see nor hear it.
 
 If your video fails after it starts playing, you receive
 `An error occurred while playing the video. The console has the details!` in chat if you started it as a player, or in
@@ -557,8 +561,8 @@ shows its picture.
 ## yt-dlp options
 
 `/mcav video …` passes the options inside `--yt-dlp{…}` to yt-dlp when it resolves a web page. yt-dlp can also write
-files, run programs of its own and send credentials, none of which belongs in a chat command, so only the options that
-choose which stream of a page is played are accepted:
+files, run programs of its own and send credentials, none of which belongs in a chat command, so only options that
+change how yt-dlp finds a page and picks its streams are accepted:
 
 | Kind | Options |
 |---|---|
@@ -571,6 +575,13 @@ choose which stream of a page is played are accepted:
 A switch such as `no-playlist` is written on its own, an option with a value as `name=value`. An option outside the
 list, a switch given a value, an option missing its value, or a value that starts with a dash is refused and the command
 tells you which option it was.
+
+If you give no option of the Format row, MCAV plays the best video stream and the best audio stream that yt-dlp lists
+for the page. If you give any of them, even `format-sort` alone, MCAV plays the streams that yt-dlp selects: a pair such
+as `bestvideo+bestaudio` plays its video and its audio, a selection of only audio such as `bestaudio` plays that audio
+alone, and a selection of only video such as `bestvideo` plays its picture with no sound. When a selection holds several
+video or audio streams, through `video-multistreams` or `audio-multistreams`, MCAV plays the first video and the first
+audio that it names.
 
 The page chooses the addresses yt-dlp reports for its streams, so only `http` and `https` streams are played. A page
 that names a stream of another kind, such as a `file:` of the server or a `tcp:` connection, does not start, and the
