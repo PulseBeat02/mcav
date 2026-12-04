@@ -212,6 +212,8 @@ public final class Mcv2Result implements FunctionalVideoFilter {
   private long delivered;
   private long previousSendEnd;
   private boolean paced;
+  private long sendPeriodWaited;
+  private long sendPeriodWaitEnd;
 
   private @Nullable Mcv2Pacer pacer;
   private boolean ditheredForAll;
@@ -354,6 +356,7 @@ public final class Mcv2Result implements FunctionalVideoFilter {
       this.sender = sender;
       this.handed = 0;
       this.delivered = 0;
+      this.sendPeriodWaitEnd = this.clock.getAsLong();
       this.running = true;
       this.pending.open();
     }
@@ -805,11 +808,13 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     final long started = this.clock.getAsLong();
     final Mcv2.Statistics statistics;
     Delivery delivery = null;
+    Handoff handoff = null;
     if (running == null) {
       delivery = this.encodeSynchronously(encoder, arrival, frameId);
       statistics = delivery.statistics;
     } else {
-      statistics = this.handoff(running, encoder, arrival, frameId);
+      handoff = this.handoff(running, encoder, arrival, frameId);
+      statistics = handoff.statistics();
     }
 
     final boolean isKeyframe = statistics.isKeyframe();
@@ -819,7 +824,7 @@ public final class Mcv2Result implements FunctionalVideoFilter {
 
     final Mcv2FrameKind plannedKind = statistics.getPlannedKind();
     final Mcv2FrameKind pacingKind = predictedSlots == 0 ? Mcv2FrameKind.PREDICTED : plannedKind;
-    this.followEncodeTime(started, pacingKind);
+    this.followEncodeTime(started, pacingKind, handoff);
 
     if (delivery != null) {
       this.deliver(delivery);
@@ -839,7 +844,7 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     return new Delivery(frame, statistics, frameId, arrival);
   }
 
-  private Mcv2.Statistics handoff(final Pipeline running, final Mcv2 encoder, final Arrival arrival, final long frameId)
+  private Handoff handoff(final Pipeline running, final Mcv2 encoder, final Arrival arrival, final long frameId)
     throws InterruptedException {
     final int width = arrival.width;
     final int height = arrival.height;
@@ -849,21 +854,27 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     final byte[] data = encoded.getData();
     final Mcv2.Statistics statistics = encoded.getStatistics();
     final Delivery delivery = new Delivery(data, statistics, frameId, arrival);
+    final long sendPeriodWaited;
     // Count before handoff so drain cannot overlook a frame the sender already owns.
     synchronized (this.lock) {
       this.handed++;
+      final long now = this.clock.getAsLong();
+      sendPeriodWaited = this.sendPeriodWaitedUntil(now);
     }
 
     running.queue().put(delivery);
 
-    return statistics;
+    return new Handoff(statistics, sendPeriodWaited);
   }
 
-  private void followEncodeTime(final long started, final Mcv2FrameKind kind) {
-    final long finished = this.clock.getAsLong();
-    final double encodeMilliseconds = (finished - started) / NANOSECONDS_PER_MILLISECOND;
+  private void followEncodeTime(final long started, final Mcv2FrameKind kind, final @Nullable Handoff handoff) {
     Optional<Mcv2Pacer.Change> change = Optional.empty();
     synchronized (this.lock) {
+      final long finished = this.clock.getAsLong();
+      final long sendPeriodWaited = this.sendPeriodWaitedUntil(finished);
+      final long sendPeriodWaitedBefore = handoff == null ? sendPeriodWaited : handoff.sendPeriodWaited();
+      final long encodeNanoseconds = finished - started - (sendPeriodWaited - sendPeriodWaitedBefore);
+      final double encodeMilliseconds = encodeNanoseconds / NANOSECONDS_PER_MILLISECOND;
       final Mcv2Pacer screenPacer = this.pacer;
       if (screenPacer != null) {
         change = this.followEncoding(screenPacer, encodeMilliseconds, kind, finished);
@@ -871,6 +882,11 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     }
 
     change.ifPresent(this::announce);
+  }
+
+  private long sendPeriodWaitedUntil(final long now) {
+    final long ahead = Math.max(0, this.sendPeriodWaitEnd - now);
+    return this.sendPeriodWaited - ahead;
   }
 
   private Optional<Mcv2Pacer.Change> followEncoding(
@@ -994,6 +1010,9 @@ public final class Mcv2Result implements FunctionalVideoFilter {
       final long now = this.clock.getAsLong();
       final long elapsed = now - this.previousSendEnd;
       remaining = this.sendPeriodNanoseconds - elapsed;
+      final long wait = Math.max(0, remaining);
+      this.sendPeriodWaited += wait;
+      this.sendPeriodWaitEnd = now + wait;
     }
 
     if (remaining > 0) {
@@ -1246,6 +1265,8 @@ public final class Mcv2Result implements FunctionalVideoFilter {
   }
 
   private record Pipeline(Pool budget, BlockingQueue<Delivery> queue) {}
+
+  private record Handoff(Mcv2.Statistics statistics, long sendPeriodWaited) {}
 
   private static final class Delivery {
 
