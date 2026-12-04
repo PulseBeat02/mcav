@@ -454,8 +454,8 @@ public abstract class AbstractVideoPlayerCv implements VideoPlayerMultiplexer {
    * plays again from the position.
    *
    * @param time the position in milliseconds from the start of the media, not negative
-   * @return true if the player seeked, false if nothing was played, the media cannot be seeked, such as a live
-   * stream or a camera, or it cannot be opened again
+   * @return true if the player seeked, false if nothing was played, the media cannot be seeked, such as a live stream,
+   * a camera or media that yielded no frame from its start, or it cannot be opened again
    * @throws IllegalArgumentException if {@code time} is negative
    * @since 1.0.0
    */

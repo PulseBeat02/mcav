@@ -91,6 +91,8 @@ final class PlaybackSessionTest {
 
   private static final long REQUESTED_POSITION = 5_000_000L;
 
+  private static final long KNOWN_LENGTH_MICROSECONDS = 10_000_000L;
+
   private static final long LAST_FRAME_POSITION = 400_000L;
   private static final long PACED_NANOSECONDS = 350_000_000L;
 
@@ -569,6 +571,52 @@ final class PlaybackSessionTest {
     assertTrue(seekable, "media of a known length can be seeked");
     assertFalse(activeWhileOnlyOpened, "opening starts no thread");
     assertEquals(1, openCount, "starting an opened session does not open the source again");
+  }
+
+  @Test
+  void shouldReportMediaOfAKnownLengthThatYieldsNoFrameFromItsStart() throws Exception {
+    final ScriptedFrameGrabber grabber = ScriptedFrameGrabber.of();
+    grabber.setLength(KNOWN_LENGTH_MICROSECONDS);
+    final PlaybackSession session = this.session(grabber, 0L, StartState.PLAYING);
+    session.start();
+    awaitEnd(session);
+
+    final List<String> recordedReports = List.copyOf(this.reports);
+    assertEquals(List.of("Failed to decode media."), recordedReports);
+
+    final Throwable failure = this.failures.getFirst();
+    final FrameGrabber.Exception decodingFailure = assertInstanceOf(FrameGrabber.Exception.class, failure);
+    final String message = decodingFailure.getMessage();
+    assertEquals("Media ended before its first frame!", message);
+
+    final boolean seekable = session.isSeekable();
+    assertFalse(seekable);
+  }
+
+  @Test
+  void shouldNotReportMediaThatYieldsNoFrameFromASeekPosition() throws Exception {
+    final ScriptedFrameGrabber grabber = ScriptedFrameGrabber.of();
+    grabber.setLength(KNOWN_LENGTH_MICROSECONDS);
+    final PlaybackSession session = this.session(grabber, REQUESTED_POSITION, StartState.PLAYING);
+    session.start();
+    awaitEnd(session);
+
+    final List<String> recordedReports = List.copyOf(this.reports);
+    assertEquals(List.of(), recordedReports);
+
+    final boolean seekable = session.isSeekable();
+    assertTrue(seekable);
+  }
+
+  @Test
+  void shouldNotReportMediaOfAnUnknownLengthThatYieldsNoFrame() throws Exception {
+    final ScriptedFrameGrabber grabber = ScriptedFrameGrabber.of();
+    final PlaybackSession session = this.session(grabber, 0L, StartState.PLAYING);
+    session.start();
+    awaitEnd(session);
+
+    final List<String> recordedReports = List.copyOf(this.reports);
+    assertEquals(List.of(), recordedReports);
   }
 
   @Test
