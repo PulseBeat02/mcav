@@ -1252,8 +1252,9 @@ the server's main thread, which runs the game. In a 30-minute test on the i7-870
 the same machine and kept its processors about 90 % busy. The server held 20 ticks a second the whole time: the median
 tick took 2.2 to 2.7 ms and 95 % of ticks less than 8 ms (spark's 10-second and 1-minute windows, every 5 minutes). When
 the encoder can't keep up, the screen steps down by itself: the `FAST` preset, fewer frames a second, a smaller video,
-and at worst the dithered maps. In that test it stepped down six times and was back at `DEFAULT` and 30 fps after 30 to
-72 seconds each time.
+and at worst the dithered maps. In that test it stepped down six times and was back at `DEFAULT` and 30 fps each time.
+Since that test, a screen climbs back to a setting it left only once the highest encode time of the last 30 to 60
+seconds leaves room, so at a steady video rate no sooner than 65 seconds after it left.
 
 ## Part 13: Using MCV2
 
