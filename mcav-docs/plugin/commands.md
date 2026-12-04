@@ -378,7 +378,7 @@ the console if you started it there. The server log keeps the error and its stac
 | &nbsp;&nbsp;&nbsp;&nbsp;`mapId`              | The ID of the map. This corresponds with the ID you set in `/mcav screen` to create the map screen                               |
 | &nbsp;&nbsp;&nbsp;&nbsp;`ditheringAlgorithm` | The algorithm used for dithering the browser. Use `FILTER_LITE` for best results                                                 |
 | &nbsp;&nbsp;&nbsp;&nbsp;`audioType`          | Where the sound of the page plays, as for the video commands (`NONE` keeps the page silent)                                      |
-| &nbsp;&nbsp;&nbsp;&nbsp;`url`                | The URL of the web page to display, the rest of the line up to `--codec`. Must be the full `http` or `https` URL. Pages of the server's own network are refused unless `browser.allow-private-networks` is on.     |
+| &nbsp;&nbsp;&nbsp;&nbsp;`url`                | The URL of the web page to display, the rest of the line up to `--codec`. Must be the full `http` or `https` URL. Pages of the server's own network are refused unless `browser.allow-private-networks` is on. The page must load: if it does not, for example because its host has no address, the command says `The browser could not be started. The console has the details.` and the console names the error.     |
 | &nbsp;&nbsp;&nbsp;&nbsp;`--codec`            | Optional: `dither` or `mcv2`, see [the codec of a wall of maps](#the-codec-of-a-wall-of-maps); `mcv2.default-codec` without it |
 
 ---
