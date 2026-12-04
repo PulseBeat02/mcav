@@ -1254,7 +1254,8 @@ tick took 2.2 to 2.7 ms and 95 % of ticks less than 8 ms (spark's 10-second and 
 the encoder can't keep up, the screen steps down by itself: the `FAST` preset, fewer frames a second, a smaller video,
 and at worst the dithered maps. In that test it stepped down six times and was back at `DEFAULT` and 30 fps each time.
 Since that test, a screen climbs back to a setting it left only once the highest encode time of the last 30 to 60
-seconds leaves room, so at a steady video rate no sooner than 65 seconds after it left.
+seconds leaves room, so at a steady video rate no sooner than 65 seconds after it left; a video that slows down gives
+every frame more time, so the screen can climb back sooner.
 
 ## Part 13: Using MCV2
 
