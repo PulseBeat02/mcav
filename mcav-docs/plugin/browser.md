@@ -94,6 +94,10 @@ frame of another site.
 
 A page of your own network does not load. That is the private-network guard; see above.
 
+The command says the browser could not be started, and the console says that the page failed to load, with an error such
+as `ERR_SOCKS_CONNECTION_FAILED`. The first page did not load, for example because its host has no address: check the
+URL. A page the guard refuses gets `The page was refused` instead.
+
 The command says the browser cannot run here. The console says why: a failed download or check, a server without one of
 the basic libraries every server image has (zlib, expat, fontconfig, freetype), or a platform Chromium does not exist
 for, such as a 32-bit one.
