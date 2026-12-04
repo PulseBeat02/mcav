@@ -21,14 +21,17 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.common.base.Equivalence;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Splitter;
 import java.io.File;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -36,6 +39,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import me.brandonli.mcav.bukkit.hologram.Hologram;
 import me.brandonli.mcav.capability.Capability;
 import me.brandonli.mcav.capability.installer.InstallationException;
@@ -115,6 +119,24 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
   private static final String HTTP_SCHEME = "http";
   private static final String HTTPS_SCHEME = "https";
 
+  private static final Set<String> FORMAT_OPTIONS = Set.of(
+    "--format",
+    "--format-sort",
+    "--format-sort-force",
+    "--no-format-sort-force",
+    "--prefer-free-formats",
+    "--no-prefer-free-formats",
+    "--check-formats",
+    "--check-all-formats",
+    "--no-check-formats",
+    "--video-multistreams",
+    "--no-video-multistreams",
+    "--audio-multistreams",
+    "--no-audio-multistreams"
+  );
+
+  private static final Splitter FORMAT_ID_SPLITTER = Splitter.on('+').omitEmptyStrings();
+
   /**
    * The plugin.
    *
@@ -159,6 +181,10 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
    * {@code http} or {@code https}. Any other failure while starting is logged with its stack trace, and the sender is
    * told that the console has the details. A web page whose only stream is audio plays that stream alone, as an audio
    * file does.
+   *
+   * <p>A web page plays the best video and audio streams that yt-dlp lists, unless the yt-dlp options hold a format
+   * option such as {@code format-sort}: then it plays the first video and audio stream of yt-dlp's selection; a
+   * selection lacking one plays as a page with only the other.
    *
    * @param configurationProvider creates the display configuration for the parsed resolution
    * @param sender                who ran the command
@@ -800,11 +826,11 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
       throw new MediaUnavailableException(message, exception);
     }
 
-    return this.selectStreams(page, dump);
+    final StrategySelector selector = this.chooseStrategies(ytdlpArguments);
+    return this.selectStreams(page, dump, selector);
   }
 
-  private SourceSelection selectStreams(final UriSource page, final UrlParseDump dump) {
-    final StrategySelector selector = StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
+  private SourceSelection selectStreams(final UriSource page, final UrlParseDump dump, final StrategySelector selector) {
     final FormatStrategy audioStrategy = selector.getAudioStrategy();
     final Optional<Format> separateAudio = audioStrategy.select(dump);
     final @Nullable Format separateFormat = separateAudio.orElse(null);
@@ -834,6 +860,40 @@ public abstract class AbstractVideoCommand implements AnnotationCommandFeature {
     final UriSource audio = audioFormat.toUriSource();
     this.checkWebStream(page, audio);
     return new SourceSelection(audio, null, dump);
+  }
+
+  private StrategySelector chooseStrategies(final String[] ytdlpArguments) {
+    final List<String> arguments = List.of(ytdlpArguments);
+    final boolean formatChosen = !Collections.disjoint(arguments, FORMAT_OPTIONS);
+    if (!formatChosen) {
+      return StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
+    }
+
+    final FormatStrategy selectedAudio = dump -> this.findSelected(dump, FormatStrategy::hasAudio);
+    final FormatStrategy selectedVideo = dump -> this.findSelected(dump, FormatStrategy::hasVideo);
+    return StrategySelector.of(selectedAudio, selectedVideo);
+  }
+
+  // yt-dlp joins the ids of a merged selection with "+", which it replaces in every format id
+  private Optional<Format> findSelected(final UrlParseDump dump, final Predicate<Format> kind) {
+    final Optional<String> selection = dump.getFormatId();
+    final String formatIds = requireNonNull(selection.orElse("")); // checker framework
+    final List<String> selectedIds = FORMAT_ID_SPLITTER.splitToList(formatIds);
+    final List<Format> formats = dump.getFormats();
+    return selectedIds
+      .stream()
+      .map(formatId -> this.findFormat(formats, formatId))
+      .flatMap(Optional::stream)
+      .filter(kind)
+      .findFirst();
+  }
+
+  private Optional<Format> findFormat(final List<Format> formats, final String formatId) {
+    final Optional<String> wanted = Optional.of(formatId);
+    return formats
+      .stream()
+      .filter(format -> wanted.equals(format.getFormatId()))
+      .findFirst();
   }
 
   // the page chooses the stream URLs, and FFmpeg and VLC would open server files or local services too

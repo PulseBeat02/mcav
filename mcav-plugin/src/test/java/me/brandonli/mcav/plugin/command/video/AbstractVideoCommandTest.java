@@ -107,6 +107,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
@@ -134,7 +135,15 @@ final class AbstractVideoCommandTest {
   private static final String LIST_SEPARATOR = ", ";
 
   private static final String FORMAT_OPTION = "--format";
-  private static final String BEST_FORMAT = "best";
+
+  private static final String SELECTED_FORMAT_ID = "v2+a1";
+
+  private static final String SELECTABLE_FORMATS = String.join(
+    LIST_SEPARATOR,
+    "{\"format_id\": \"v1\", \"url\": \"%s\", \"video_ext\": \"mp4\", \"audio_ext\": \"none\", \"quality\": 2}".formatted(VIDEO_STREAM),
+    "{\"format_id\": \"v2\", \"url\": \"%s\", \"video_ext\": \"mp4\", \"audio_ext\": \"none\", \"quality\": 1}".formatted(PAGE_VIDEO_FILE),
+    "{\"format_id\": \"a1\", \"url\": \"%s\", \"video_ext\": \"none\", \"audio_ext\": \"m4a\"}".formatted(AUDIO_STREAM)
+  );
 
   private static final String CONFIGURATION = "configuration";
 
@@ -608,14 +617,14 @@ final class AbstractVideoCommandTest {
   @Test
   void shouldResolveWebPagesWithYtdlpAndPlayTheirStreams() throws IOException {
     final UrlParseDump resolved = UrlParseDump.of("A video");
-    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq(BEST_FORMAT))).thenReturn(resolved);
+    when(this.parser.parse(any(UriSource.class), eq("--no-playlist"))).thenReturn(resolved);
     final URI videoStream = URI.create(VIDEO_STREAM);
     final URI audioStream = URI.create(AUDIO_STREAM);
     final UriSource videoStreamSource = UriSource.uri(videoStream);
     final UriSource audioStreamSource = UriSource.uri(audioStream);
     final StrategySelector strategies = this.mockStrategies(resolved, videoStreamSource, audioStreamSource);
 
-    this.playWebPage(strategies, "--yt-dlp{format=best}");
+    this.playWebPage(strategies, "--yt-dlp{no-playlist}");
 
     this.assertResolvedTheWebPage();
     final UrlParseDump dump = this.verifyPlayedWithDump(AudioArgument.NONE);
@@ -653,7 +662,7 @@ final class AbstractVideoCommandTest {
 
   private void assertResolvedTheWebPage() throws IOException {
     final ArgumentCaptor<UriSource> pages = ArgumentCaptor.forClass(UriSource.class);
-    verify(this.parser).parse(pages.capture(), eq(FORMAT_OPTION), eq(BEST_FORMAT));
+    verify(this.parser).parse(pages.capture(), eq("--no-playlist"));
 
     final UriSource page = pages.getValue();
     final URI pageUri = page.getUri();
@@ -815,6 +824,139 @@ final class AbstractVideoCommandTest {
     verify(this.player, never()).start(any());
     verify(this.player, never()).start(any(), any());
     this.assertNoErrorLogged(output);
+  }
+
+  @Test
+  void shouldPlayTheMergedPairThatTheFormatOptionSelects() {
+    final UrlParseDump resolved = this.createFormatSelection(SELECTED_FORMAT_ID, SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq("worstvideo+bestaudio"))).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format=worstvideo+bestaudio}");
+
+    final URI video = URI.create(PAGE_VIDEO_FILE);
+    final URI audio = URI.create(AUDIO_STREAM);
+    this.assertStartedWithStreamsAt(video, audio);
+  }
+
+  @Test
+  void shouldPlayOnlyTheAudioWhenTheFormatOptionSelectsAudio() {
+    final UrlParseDump resolved = this.createFormatSelection("a1", SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq("bestaudio"))).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format=bestaudio}");
+
+    final Source source = this.verifyStartedWithOneSource();
+    final UriSource uri = assertInstanceOf(UriSource.class, source);
+
+    final URI played = uri.getUri();
+    final URI expected = URI.create(AUDIO_STREAM);
+    assertEquals(expected, played);
+  }
+
+  @Test
+  void shouldPlayTheVideoAloneWhenTheFormatOptionSelectsVideoOnly() {
+    final UrlParseDump resolved = this.createFormatSelection("v2", SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq("worstvideo"))).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format=worstvideo}");
+
+    final URI video = URI.create(PAGE_VIDEO_FILE);
+    this.assertStartedWithStreamsAt(video, video);
+  }
+
+  @Test
+  void shouldPlayTheMuxedStreamThatTheFormatOptionSelects() {
+    final String muxedStream = "https://cdn.example.com/muxed";
+    final String muxed =
+      "{\"format_id\": \"m1\", \"url\": \"%s\", \"video_ext\": \"mp4\", \"audio_ext\": \"m4a\", \"quality\": 1}".formatted(muxedStream);
+    final UrlParseDump resolved = this.createFormatSelection("m1", SELECTABLE_FORMATS, muxed);
+    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq("best"))).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format=best}");
+
+    final URI stream = URI.create(muxedStream);
+    this.assertStartedWithStreamsAt(stream, stream);
+  }
+
+  @Test
+  void shouldRefuseAFormatSelectionThatThePageDoesNotList() {
+    final UrlParseDump resolved = this.createFormatSelection("x9", SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq(FORMAT_OPTION), eq("x9"))).thenReturn(resolved);
+
+    final String output;
+    try (final StandardErrorCapture errors = StandardErrorCapture.start()) {
+      this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format=x9}");
+      output = errors.getOutput();
+    }
+
+    final String reason = "Web page %s has no video or audio stream!".formatted(WEB_PAGE);
+    final Component unavailable = Message.VIDEO_UNAVAILABLE.build(reason);
+    this.assertSenderReceived(unavailable);
+    verify(this.player, never()).start(any());
+    verify(this.player, never()).start(any(), any());
+    this.assertNotStarting();
+    this.assertNoErrorLogged(output);
+  }
+
+  @Test
+  void shouldPlayTheSelectionWhenOnlyTheFormatSortOptionIsGiven() {
+    final UrlParseDump resolved = this.createFormatSelection(SELECTED_FORMAT_ID, SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq("--format-sort"), eq("res:480"))).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{format-sort=res:480}");
+
+    final URI video = URI.create(PAGE_VIDEO_FILE);
+    final URI audio = URI.create(AUDIO_STREAM);
+    this.assertStartedWithStreamsAt(video, audio);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(
+    strings = {
+      "prefer-free-formats",
+      "no-prefer-free-formats",
+      "check-formats",
+      "check-all-formats",
+      "no-check-formats",
+      "video-multistreams",
+      "no-video-multistreams",
+      "audio-multistreams",
+      "no-audio-multistreams",
+      "format-sort-force",
+      "no-format-sort-force",
+    }
+  )
+  void shouldPlayTheSelectionWhenAFormatSwitchIsGiven(final String option) {
+    final UrlParseDump resolved = this.createFormatSelection(SELECTED_FORMAT_ID, SELECTABLE_FORMATS);
+    when(this.parser.parse(any(UriSource.class), eq("--%s".formatted(option)))).thenReturn(resolved);
+    final String options = "--yt-dlp{%s}".formatted(option);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, options);
+
+    final URI video = URI.create(PAGE_VIDEO_FILE);
+    final URI audio = URI.create(AUDIO_STREAM);
+    this.assertStartedWithStreamsAt(video, audio);
+  }
+
+  @Test
+  void shouldPlayTheFirstVideoAndAudioThatAMultistreamSelectionNames() {
+    final UrlParseDump resolved = this.createFormatSelection("v2+v1+a1", SELECTABLE_FORMATS);
+    when(
+      this.parser.parse(any(UriSource.class), eq("--video-multistreams"), eq(FORMAT_OPTION), eq("worstvideo+bestvideo+bestaudio"))
+    ).thenReturn(resolved);
+
+    this.play(PlayerArgument.FFMPEG, AudioArgument.NONE, WEB_PAGE, "--yt-dlp{video-multistreams,format=worstvideo+bestvideo+bestaudio}");
+
+    final URI video = URI.create(PAGE_VIDEO_FILE);
+    final URI audio = URI.create(AUDIO_STREAM);
+    this.assertStartedWithStreamsAt(video, audio);
+  }
+
+  private UrlParseDump createFormatSelection(final String formatId, final String... formats) {
+    final String formatList = String.join(LIST_SEPARATOR, formats);
+    final String json = "{\"format_id\": \"%s\", \"formats\": [%s]}".formatted(formatId, formatList);
+    final Gson gson = GsonProvider.getSimple();
+    return gson.fromJson(json, UrlParseDump.class);
   }
 
   private String createVideoFormat(final String url) {
