@@ -1413,6 +1413,83 @@ final class CompressedMapResultTest {
   }
 
   @Test
+  void shouldStartDuringTheClearOfAReleaseAndKeepListening() throws Exception {
+    final MapConfiguration configuration = this.createConfiguration(1, 1, Sizing.ORIGINAL);
+    final CompressedMapResult result = new CompressedMapResult(configuration);
+    final CountDownLatch clearing = new CountDownLatch(1);
+    final CountDownLatch finishClear = new CountDownLatch(1);
+    final List<String> order = new CopyOnWriteArrayList<>();
+    when(this.algorithm.ditherIntoBytes(any(ImageBuffer.class))).thenAnswer(_ -> this.recordFrame(order));
+    try (
+      final ExecutorService workers = Executors.newFixedThreadPool(2);
+      final ImageBuffer image = Images.solid(MAP_SIZE, MAP_SIZE, BLACK)
+    ) {
+      result.start();
+      final CompletableFuture<Void> released = CompletableFuture.runAsync(
+        () -> this.releaseWithSlowClear(result, clearing, finishClear, order),
+        workers
+      );
+      try {
+        final boolean clearStarted = clearing.await(5, TimeUnit.SECONDS);
+        assertTrue(clearStarted);
+
+        assertTimeoutPreemptively(TIMEOUT, () -> this.startOnThisThread(result), "start does not wait for the clear of a release");
+      } finally {
+        finishClear.countDown();
+      }
+      released.get(5, TimeUnit.SECONDS);
+      result.process(image, this.algorithm);
+
+      final Listener listener = this.joinListener();
+      final boolean listeningAfterRelease = this.isListeningForJoins(listener);
+      assertTrue(listeningAfterRelease, "the new start keeps listening after the release");
+
+      final List<String> expectedOrder = List.of(CLEAR_EVENT, FRAME_EVENT);
+      assertEquals(expectedOrder, order);
+    }
+  }
+
+  private void startOnThisThread(final CompressedMapResult result) {
+    try (final MockedStatic<Bukkit> _ = this.server.mockBukkitOnThisThread()) {
+      result.start();
+    }
+  }
+
+  @Test
+  void shouldStartWithoutWaitingForAFrameInProgress() throws InterruptedException {
+    final MapConfiguration configuration = this.createConfiguration(1, 1, Sizing.ORIGINAL);
+    final CompressedMapResult result = new CompressedMapResult(configuration, LARGE_BYTE_BUDGET);
+    final ImageBuffer image = Images.solid(MAP_SIZE, MAP_SIZE, BLACK);
+    final CountDownLatch dithering = new CountDownLatch(1);
+    final CountDownLatch finish = new CountDownLatch(1);
+    doAnswer(_ -> this.ditherSlowly(dithering, finish))
+      .when(this.algorithm)
+      .ditherIntoBytes(any(ImageBuffer.class));
+    final Thread frame = Thread.ofPlatform()
+      .daemon()
+      .start(() -> result.process(image, this.algorithm));
+    try {
+      final boolean ditheringStarted = dithering.await(5, TimeUnit.SECONDS);
+      assertTrue(ditheringStarted);
+
+      assertTimeoutPreemptively(TIMEOUT, () -> this.startOnThisThread(result), "start does not wait for the frame in progress");
+    } finally {
+      finish.countDown();
+      frame.join();
+      result.release();
+      image.close();
+    }
+  }
+
+  private byte[] ditherSlowly(final CountDownLatch dithering, final CountDownLatch finish) throws InterruptedException {
+    dithering.countDown();
+    final boolean ditherFinished = finish.await(10, TimeUnit.SECONDS);
+    assertTrue(ditherFinished);
+
+    return this.nextFrame.clone();
+  }
+
+  @Test
   void shouldLetAnotherThreadInAgainAfterEveryFrameAndAfterTheRelease() {
     final MapConfiguration configuration = this.createConfiguration(1, 1, Sizing.ORIGINAL);
     final CompressedMapResult result = new CompressedMapResult(configuration, LARGE_BYTE_BUDGET);

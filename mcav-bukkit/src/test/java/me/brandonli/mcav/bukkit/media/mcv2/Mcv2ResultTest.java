@@ -98,6 +98,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 
@@ -994,6 +995,39 @@ final class Mcv2ResultTest {
 
     final ImageBuffer image = invocation.getArgument(0);
     return new byte[image.getWidth() * image.getHeight()];
+  }
+
+  @Test
+  void shouldStartWithoutWaitingForAFallbackFrameInProgress() throws InterruptedException {
+    final CountDownLatch dithering = new CountDownLatch(1);
+    final CountDownLatch finish = new CountDownLatch(1);
+    Mockito.doAnswer(invocation -> this.awaitDitherCompletion(invocation, dithering, finish))
+      .when(this.algorithm)
+      .ditherIntoBytes(any());
+    final Mcv2Result result = this.result(this.configuration, this.algorithm);
+    final ImageBuffer frame = Images.solid(64, 32, FRAME_COLOR);
+    final boolean firstApplied = result.applyFilter(frame, this.metadata);
+    assertTrue(firstApplied);
+
+    final boolean ditheringStarted = dithering.await(5, TimeUnit.SECONDS);
+    assertTrue(ditheringStarted);
+
+    try {
+      assertTimeoutPreemptively(
+        Duration.ofSeconds(PIPELINE_TIMEOUT_SECONDS),
+        () -> this.startOnThisThread(result),
+        "start does not wait for the fallback's frame in progress"
+      );
+    } finally {
+      finish.countDown();
+      result.release();
+    }
+  }
+
+  private void startOnThisThread(final Mcv2Result result) {
+    try (final MockedStatic<Bukkit> _ = this.server.mockBukkitOnThisThread()) {
+      result.start();
+    }
   }
 
   @Test
