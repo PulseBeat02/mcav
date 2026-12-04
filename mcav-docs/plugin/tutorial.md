@@ -78,7 +78,7 @@ First, run the `/mcav screen` command with arguments to create a new map screen.
    can use other commands like `/mcav video block`.
 2) Set the audio type to whatever audio you configured in Step 2 (HTTP, Discord, or Simple Voice Chat).
 3) Specify the other arguments according to its [command usage](./commands.md).
-4) Set the `mrl` to either a local file path, or pretty much any valid URL to a website like YouTube, Vimeo, or Twitch.
+4) Set the `mrl` to either a local file path, or an `http` or `https` URL to a website like YouTube, Vimeo, or Twitch.
    yt-dlp lists every site it supports in [its supported
    sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
 
