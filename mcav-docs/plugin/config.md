@@ -71,7 +71,7 @@ simple-voice-chat:
 # ======================================================================
 
 # The MCV2 encoder turns video into what the MCV2 resource pack decodes. The MCV2 screens of the server share one
-# set of threads for the parts of an encode that split, and each screen also runs three threads of its own.
+# set of threads that encode every frame, and each screen also runs three threads of its own.
 mcv2:
 
   # How many threads the MCV2 encoders share, from 1 to 256, or 0 for half the processors the server may use (at
@@ -253,10 +253,10 @@ server offers only on its loopback address. You choose where a machine's sound p
 ## MCV2
 
 `mcv2.encoder-threads` is the one encoder budget that every MCV2 screen of the server shares, a video, a browser, a
-virtual machine, a desktop or an image alike: the parts of an encode that split across threads run there. Each screen
-also runs three threads of its own: one that drives its encoder and runs the steps that do not split (with a budget of
-1, the whole encode), one that sends its frames, and one that dithers the picture for players without the mod. The
-default, half of the processors the server may use, leaves the other half to the game and to these threads.
+virtual machine, a desktop or an image alike: every frame's encode runs there. Each screen also runs three threads of
+its own: one that drives its encoder and waits while those threads encode each frame, one that sends its frames, and one
+that dithers the picture for players without the mod. The default, half of the processors the server may use, leaves the
+other half to the game and to these threads.
 `mcv2.native` chooses the native encoder kernels MCAV ships, which compute exactly what the Java ones do, about twice as
 fast; the server log says at startup which kernels run and why.
 
