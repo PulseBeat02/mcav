@@ -126,6 +126,24 @@ final class CvPlayerTransitionTest {
   }
 
   @Test
+  void shouldSetTheFfmpegLogLevelToErrorsAgainWhenAGrabberIsConfigured() {
+    final int previousLevel = avutil.av_log_get_level();
+    final TestPlayer player = new TestPlayer();
+    final FFmpegFrameGrabber grabber = mock(FFmpegFrameGrabber.class);
+    final Source source = source();
+    avutil.av_log_set_level(avutil.AV_LOG_QUIET);
+    try {
+      player.configureGrabber(grabber, source);
+
+      final int level = avutil.av_log_get_level();
+      assertEquals(avutil.AV_LOG_ERROR, level);
+    } finally {
+      avutil.av_log_set_level(previousLevel);
+      player.release();
+    }
+  }
+
+  @Test
   void shouldReportWhetherTheActiveSessionWasChangedFromPlaybackControls() {
     final TestPlayer player = new TestPlayer();
     final AtomicBoolean paused = new AtomicBoolean();

@@ -381,6 +381,9 @@ public abstract class AbstractVideoPlayerCv implements VideoPlayerMultiplexer {
   }
 
   private void configureFfmpeg(final FFmpegFrameGrabber grabber, final Source source) {
+    // a VLC play may quiet the FFmpeg log level that this process shares
+    avutil.av_log_set_level(avutil.AV_LOG_ERROR);
+
     grabber.setVideoOption("threads", OPTION_AUTOMATIC);
     grabber.setVideoOption("flags", LOW_DELAY_FLAGS);
     grabber.setOption("rw_timeout", NETWORK_TIMEOUT_MICROSECONDS);

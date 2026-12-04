@@ -50,7 +50,6 @@ import me.brandonli.mcav.utils.os.OsUtils;
 import me.brandonli.mcav.utils.os.Platform;
 import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacpp.Loader;
-import org.bytedeco.javacv.FFmpegLogCallback;
 import org.bytedeco.opencv.presets.opencv_core;
 import org.bytedeco.opencv.presets.opencv_imgcodecs;
 import org.bytedeco.opencv.presets.opencv_imgproc;
@@ -346,8 +345,9 @@ public final class DependencyLoader {
   }
 
   private void configureFfmpegLogging() {
-    FFmpegLogCallback.set();
-    FFmpegLogCallback.setLevel(avutil.AV_LOG_ERROR);
+    final FfmpegLogForwarder forwarder = FfmpegLogForwarder.getInstance();
+    avutil.setLogCallback(forwarder);
+    avutil.av_log_set_level(avutil.AV_LOG_ERROR);
   }
 
   /**
