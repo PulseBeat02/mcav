@@ -28,6 +28,11 @@ says so instead. Wait for `api.whenCapabilityReady(Capability.VLC)`, or play wit
 meantime.
 ```
 
+MCAV sends the error messages of the FFmpeg libraries to the `debug` level of the SLF4J logger
+`me.brandonli.mcav.loader.FfmpegLogForwarder`, so they stay out of your console unless your logging configuration
+enables that level for it. Where VLC uses the same FFmpeg libraries, a VLC play quiets these messages until the next
+FFmpeg play starts.
+
 Every video player has three slots: a `VideoAttachableCallback` for the video pipeline, an `AudioAttachableCallback` for
 the audio pipeline, and a `DimensionAttachableCallback` for the size frames are scaled to. You can attach pipelines
 before starting and swap them while playing.

@@ -98,6 +98,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 
@@ -122,6 +123,13 @@ final class Mcv2ResultTest {
   private static final long SEND_PERIOD_NANOSECONDS = 1L << 25;
   private static final double SEND_FRAMES_PER_SECOND = TimeUnit.SECONDS.toNanos(1) / (double) SEND_PERIOD_NANOSECONDS;
   private static final long DEFAULT_SEND_PERIOD_NANOSECONDS = 33_333_334L;
+
+  private static final long PACER_SAMPLE_ENCODE_NANOSECONDS = 700_000L;
+  private static final long PACER_SAMPLE_SEND_NANOSECONDS = 200_000L;
+  private static final long SLOW_PACER_SEND_NANOSECONDS = TimeUnit.MILLISECONDS.toNanos(40);
+  private static final long LATE_PACER_ARRIVAL_NANOSECONDS = TimeUnit.MILLISECONDS.toNanos(100);
+
+  private static final int PACER_SAMPLE_DIRECT_SENDS = 300;
 
   private static final long SLOW_KEYFRAME_NANOSECONDS = SEND_PERIOD_NANOSECONDS + SEND_PERIOD_NANOSECONDS / 2;
   private static final long PREDICTED_ARRIVAL_NANOSECONDS = TimeUnit.MILLISECONDS.toNanos(16);
@@ -994,6 +1002,39 @@ final class Mcv2ResultTest {
 
     final ImageBuffer image = invocation.getArgument(0);
     return new byte[image.getWidth() * image.getHeight()];
+  }
+
+  @Test
+  void shouldStartWithoutWaitingForAFallbackFrameInProgress() throws InterruptedException {
+    final CountDownLatch dithering = new CountDownLatch(1);
+    final CountDownLatch finish = new CountDownLatch(1);
+    Mockito.doAnswer(invocation -> this.awaitDitherCompletion(invocation, dithering, finish))
+      .when(this.algorithm)
+      .ditherIntoBytes(any());
+    final Mcv2Result result = this.result(this.configuration, this.algorithm);
+    final ImageBuffer frame = Images.solid(64, 32, FRAME_COLOR);
+    final boolean firstApplied = result.applyFilter(frame, this.metadata);
+    assertTrue(firstApplied);
+
+    final boolean ditheringStarted = dithering.await(5, TimeUnit.SECONDS);
+    assertTrue(ditheringStarted);
+
+    try {
+      assertTimeoutPreemptively(
+        Duration.ofSeconds(PIPELINE_TIMEOUT_SECONDS),
+        () -> this.startOnThisThread(result),
+        "start does not wait for the fallback's frame in progress"
+      );
+    } finally {
+      finish.countDown();
+      result.release();
+    }
+  }
+
+  private void startOnThisThread(final Mcv2Result result) {
+    try (final MockedStatic<Bukkit> _ = this.server.mockBukkitOnThisThread()) {
+      result.start();
+    }
   }
 
   @Test
@@ -2798,6 +2839,436 @@ final class Mcv2ResultTest {
     return encoded;
   }
 
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(PacedTiming.class)
+  void shouldNotCountTheSendPeriodWait(final PacedTiming timing) throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = this.pacedPoolScreen(budget);
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    final Mcv2Pacer.Rung rung = this.rungAfterPacedHandoffs(
+      configuration,
+      PACER_SAMPLE_ENCODE_NANOSECONDS,
+      PACER_SAMPLE_SEND_NANOSECONDS,
+      timing,
+      changes
+    );
+    final int divisor = rung.getDivisor();
+    assertEquals(1, divisor);
+
+    final int changeCount = changes.size();
+    assertEquals(0, changeCount);
+  }
+
+  private Mcv2Configuration pacedPoolScreen(final Pool budget) {
+    return Mcv2Configuration.builder()
+      .viewers(List.of(WITH_PACK))
+      .origin(new Location(WORLD, 0, 64, 0))
+      .facing(BlockFace.SOUTH)
+      .map(WALL_MAP)
+      .columns(1)
+      .rows(1)
+      .video(64, 32)
+      .pageMap(PAGE_MAP)
+      .settings(Settings.FAST)
+      .encoderPool(budget)
+      .build();
+  }
+
+  private Mcv2Pacer.Rung rungAfterPacedHandoffs(
+    final Mcv2Configuration configuration,
+    final long encodeNanoseconds,
+    final long sendNanoseconds,
+    final PacedTiming timing,
+    final List<Mcv2Pacer.Change> changes
+  ) throws InterruptedException {
+    final AtomicLong clock = new AtomicLong();
+    final ThreadLocal<Long> lastRead = ThreadLocal.withInitial(() -> 0L);
+    final AtomicInteger marker = new AtomicInteger();
+    final AtomicInteger handshakenSleeps = new AtomicInteger();
+    final AtomicReference<Thread> worker = new AtomicReference<>();
+    final AtomicReference<Thread> sender = new AtomicReference<>();
+    final Thread testThread = Thread.currentThread();
+    final List<Long> sentAt = new CopyOnWriteArrayList<>();
+    final List<byte[]> sent = new CopyOnWriteArrayList<>();
+    final List<String> failures = new CopyOnWriteArrayList<>();
+    final Mcv2Channel channel = this.pacerSampleChannel(clock, sentAt, sent, sendNanoseconds, sender);
+    final double maximumFrameRate = configuration.getMaximumFrameRate();
+    if (maximumFrameRate == 0) {
+      final AtomicInteger directSends = new AtomicInteger();
+      doAnswer(invocation ->
+        this.recordUncappedPacerSend(clock, sentAt, sent, sendNanoseconds, sender, marker, directSends, testThread, failures, invocation)
+      )
+        .when(channel)
+        .send(any());
+    }
+
+    final Mcv2 encoder = this.pacerSampleEncoder(clock, encodeNanoseconds, worker);
+    final Mcv2Result result = new Mcv2Result(
+      configuration,
+      channel,
+      null,
+      () -> this.readPacerSampleClock(clock, lastRead),
+      Runnable::run,
+      _ -> encoder,
+      nanoseconds -> this.sleepUntilNextDirectFrame(clock, lastRead, marker, handshakenSleeps, testThread, failures, nanoseconds)
+    );
+    result.setPacingListener(changes::add);
+    try {
+      this.startPacerSample(result, clock, sent, worker, sender, failures);
+      this.sendPacerSamples(result, encoder, clock, marker, handshakenSleeps, sent, sender, timing, maximumFrameRate, failures);
+
+      final Optional<Mcv2Pacer.Rung> rung = result.getRung();
+      return rung.orElseThrow();
+    } finally {
+      result.release();
+    }
+  }
+
+  private Mcv2Channel pacerSampleChannel(
+    final AtomicLong clock,
+    final List<Long> sentAt,
+    final List<byte[]> sent,
+    final long sendNanoseconds,
+    final AtomicReference<Thread> sender
+  ) {
+    final Mcv2Channel channel = this.recordingSendChannel(clock, sentAt, sent, sendNanoseconds);
+    doAnswer(invocation -> this.recordPacerSampleSend(clock, sentAt, sent, sendNanoseconds, sender, invocation))
+      .when(channel)
+      .send(any());
+
+    return channel;
+  }
+
+  private OptionalInt recordPacerSampleSend(
+    final AtomicLong clock,
+    final List<Long> sentAt,
+    final List<byte[]> sent,
+    final long sendNanoseconds,
+    final AtomicReference<Thread> sender,
+    final InvocationOnMock invocation
+  ) {
+    sender.set(Thread.currentThread());
+
+    return this.recordSend(clock, sentAt, sent, sendNanoseconds, invocation);
+  }
+
+  private OptionalInt recordUncappedPacerSend(
+    final AtomicLong clock,
+    final List<Long> sentAt,
+    final List<byte[]> sent,
+    final long sendNanoseconds,
+    final AtomicReference<Thread> sender,
+    final AtomicInteger marker,
+    final AtomicInteger directSends,
+    final Thread testThread,
+    final List<String> failures,
+    final InvocationOnMock invocation
+  ) throws InterruptedException {
+    if (marker.get() != 0) {
+      final int directFrame = directSends.incrementAndGet();
+      if (directFrame < PACER_SAMPLE_DIRECT_SENDS) {
+        this.awaitNextDirectFrame(marker, directFrame, testThread, failures);
+      }
+    }
+
+    return this.recordPacerSampleSend(clock, sentAt, sent, sendNanoseconds, sender, invocation);
+  }
+
+  private void awaitNextDirectFrame(final AtomicInteger marker, final int directFrame, final Thread testThread, final List<String> failures)
+    throws InterruptedException {
+    final int nextFrame = directFrame + 1;
+    final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_TIMEOUT_MILLISECONDS);
+    // The marker and parked putter must agree before the clock moves inside the next sample.
+    while ((marker.get() != nextFrame || testThread.getState() != Thread.State.WAITING) && System.nanoTime() < deadline) {
+      Thread.sleep(SEND_POLL_MILLISECONDS);
+    }
+
+    final boolean deadlinePassed = System.nanoTime() >= deadline;
+    final int markedFrame = marker.get();
+    final Thread.State state = testThread.getState();
+    if (deadlinePassed || markedFrame != nextFrame || state != Thread.State.WAITING) {
+      final String message =
+        "Direct frame %s handshake failed: marker %s, expected %s, test thread %s in state %s, deadline passed %s!".formatted(
+          directFrame,
+          markedFrame,
+          nextFrame,
+          testThread.getName(),
+          state,
+          deadlinePassed
+        );
+      failures.add(message);
+    }
+  }
+
+  private Mcv2 pacerSampleEncoder(final AtomicLong clock, final long encodeNanoseconds, final AtomicReference<Thread> worker) {
+    final Mcv2 encoder = mock(Mcv2.class);
+    when(encoder.getSettings()).thenReturn(Settings.FAST);
+    final Mcv2.Pending pending = mock(Mcv2.Pending.class);
+    when(pending.isKeyframe()).thenReturn(true);
+    when(encoder.begin(any(), anyInt(), anyInt(), anyLong())).thenAnswer(_ ->
+      this.beginPacerSample(clock, encodeNanoseconds, worker, pending)
+    );
+    final Mcv2.Encoded encoded = this.completedFrame(Mcv2FrameKind.KEYFRAME, Mcv2FrameKind.KEYFRAME);
+    when(encoder.finish(pending)).thenReturn(encoded);
+
+    return encoder;
+  }
+
+  private Mcv2.Pending beginPacerSample(
+    final AtomicLong clock,
+    final long encodeNanoseconds,
+    final AtomicReference<Thread> worker,
+    final Mcv2.Pending pending
+  ) {
+    worker.compareAndSet(null, Thread.currentThread());
+
+    return this.advanceEncodingClock(clock, encodeNanoseconds, pending);
+  }
+
+  private long readPacerSampleClock(final AtomicLong clock, final ThreadLocal<Long> lastRead) {
+    final long now = clock.get();
+    lastRead.set(now);
+
+    return now;
+  }
+
+  private void sleepUntilNextDirectFrame(
+    final AtomicLong clock,
+    final ThreadLocal<Long> lastRead,
+    final AtomicInteger marker,
+    final AtomicInteger handshakenSleeps,
+    final Thread testThread,
+    final List<String> failures,
+    final long nanoseconds
+  ) throws InterruptedException {
+    final long target = requireNonNull(lastRead.get()) + nanoseconds;
+    if (marker.get() != 0) {
+      final int directFrame = handshakenSleeps.incrementAndGet();
+      this.awaitNextDirectFrame(marker, directFrame, testThread, failures);
+    }
+
+    clock.accumulateAndGet(target, Math::max);
+  }
+
+  private void startPacerSample(
+    final Mcv2Result result,
+    final AtomicLong clock,
+    final List<byte[]> sent,
+    final AtomicReference<Thread> worker,
+    final AtomicReference<Thread> sender,
+    final List<String> failures
+  ) throws InterruptedException {
+    try (final ImageBuffer frame = Images.solid(64, 32, FRAME_COLOR)) {
+      result.start();
+      result.applyFilter(frame, this.metadata);
+      this.awaitPacerWorkerFrame(sent, 1, worker, sender, failures);
+      clock.set(DEFAULT_SEND_PERIOD_NANOSECONDS);
+      result.applyFilter(frame, this.metadata);
+      this.awaitPacerWorkerFrame(sent, 2, worker, sender, failures);
+    }
+  }
+
+  private void awaitPacerWorkerFrame(
+    final List<byte[]> sent,
+    final int count,
+    final AtomicReference<Thread> worker,
+    final AtomicReference<Thread> sender,
+    final List<String> failures
+  ) throws InterruptedException {
+    this.awaitPacerSentFrame(sent, count, sender, failures);
+    this.awaitPacerWaiting(requireNonNull(worker.get()), failures);
+    this.awaitPacerWaiting(requireNonNull(sender.get()), failures);
+  }
+
+  private void awaitPacerSentFrame(
+    final List<byte[]> sent,
+    final int count,
+    final AtomicReference<Thread> sender,
+    final List<String> failures
+  ) throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_TIMEOUT_MILLISECONDS);
+    while (sent.size() < count && System.nanoTime() < deadline) {
+      this.assertNoPacerFailures(failures);
+      Thread.sleep(SEND_POLL_MILLISECONDS);
+    }
+
+    this.assertNoPacerFailures(failures);
+    final int sentCount = sent.size();
+    final Thread thread = sender.get();
+    final String message = "Expected %s sent frames, received %s, while waiting on thread %s in state %s!".formatted(
+      count,
+      sentCount,
+      thread == null ? SENDER_THREAD_NAME : thread.getName(),
+      thread == null ? "unknown" : thread.getState()
+    );
+    assertEquals(count, sentCount, message);
+  }
+
+  private void awaitPacerWaiting(final Thread thread, final List<String> failures) throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_TIMEOUT_MILLISECONDS);
+    while (thread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+      this.assertNoPacerFailures(failures);
+      Thread.sleep(SEND_POLL_MILLISECONDS);
+    }
+
+    this.assertNoPacerFailures(failures);
+    final Thread.State state = thread.getState();
+    final String message = "Expected thread %s to be waiting, but it was in state %s!".formatted(thread.getName(), state);
+    assertEquals(Thread.State.WAITING, state, message);
+  }
+
+  private void awaitPacerSleep(
+    final AtomicInteger handshakenSleeps,
+    final int directFrame,
+    final Thread sender,
+    final List<String> failures
+  ) throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_TIMEOUT_MILLISECONDS);
+    while (handshakenSleeps.get() != directFrame && System.nanoTime() < deadline) {
+      this.assertNoPacerFailures(failures);
+      Thread.sleep(SEND_POLL_MILLISECONDS);
+    }
+
+    this.assertNoPacerFailures(failures);
+    final int sleepCount = handshakenSleeps.get();
+    final String message = "Expected sleep for direct frame %s, counted %s, while waiting on thread %s in state %s!".formatted(
+      directFrame,
+      sleepCount,
+      sender.getName(),
+      sender.getState()
+    );
+    assertEquals(directFrame, sleepCount, message);
+  }
+
+  private void assertNoPacerFailures(final List<String> failures) {
+    final boolean noFailures = failures.isEmpty();
+    final String message = "Pacer handshake failures: %s!".formatted(failures);
+    assertTrue(noFailures, message);
+  }
+
+  private void sendPacerSamples(
+    final Mcv2Result result,
+    final Mcv2 encoder,
+    final AtomicLong clock,
+    final AtomicInteger marker,
+    final AtomicInteger handshakenSleeps,
+    final List<byte[]> sent,
+    final AtomicReference<Thread> sender,
+    final PacedTiming timing,
+    final double maximumFrameRate,
+    final List<String> failures
+  ) throws InterruptedException {
+    final Mcv2Result.Arrival arrival = new Mcv2Result.Arrival(new byte[64 * 32 * 3], 64, 32, 0, Mcv2Pacer.Preset.ONLY);
+    for (int directFrame = 1; directFrame <= PACER_SAMPLE_DIRECT_SENDS; directFrame++) {
+      if (timing == PacedTiming.LATE) {
+        this.awaitPacerSentFrame(sent, 2 + directFrame - 1, sender, failures);
+        this.awaitPacerWaiting(requireNonNull(sender.get()), failures);
+        clock.addAndGet(LATE_PACER_ARRIVAL_NANOSECONDS);
+      }
+      if (timing == PacedTiming.AT_CAP && maximumFrameRate != 0 && directFrame > 1) {
+        this.awaitPacerSleep(handshakenSleeps, directFrame - 1, requireNonNull(sender.get()), failures);
+      }
+
+      marker.set(directFrame);
+      result.send(encoder, arrival, directFrame + 1);
+      this.assertNoPacerFailures(failures);
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(SlowPart.class)
+  void shouldStepDownWhenTheHandoffIsSlow(final SlowPart slowPart) throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = slowPart == SlowPart.UNCAPPED ? this.pooledScreen(budget) : this.pacedPoolScreen(budget);
+    final long encodeNanoseconds = slowPart.getEncodeNanoseconds();
+    final long sendNanoseconds = slowPart.getSendNanoseconds();
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    final Mcv2Pacer.Rung rung = this.rungAfterPacedHandoffs(configuration, encodeNanoseconds, sendNanoseconds, PacedTiming.AT_CAP, changes);
+    final int divisor = rung.getDivisor();
+    final boolean reducedFrameRate = divisor > 1;
+    assertTrue(reducedFrameRate);
+
+    final int changeCount = changes.size();
+    assertEquals(1, changeCount);
+
+    final Mcv2Pacer.Change change = changes.getFirst();
+    final boolean steppedDown = change.isDown();
+    assertTrue(steppedDown);
+  }
+
+  @Test
+  void shouldNotCountTheWaitOfAStoppedSender() throws InterruptedException {
+    final Pool budget = this.interruptibleBudget();
+    final Mcv2Configuration configuration = this.pacedPoolScreen(budget);
+    final AtomicLong clock = new AtomicLong();
+    final ThreadLocal<Long> lastRead = ThreadLocal.withInitial(() -> 0L);
+    final AtomicInteger marker = new AtomicInteger();
+    final AtomicReference<Thread> worker = new AtomicReference<>();
+    final AtomicReference<Thread> sender = new AtomicReference<>();
+    final CountDownLatch sleeping = new CountDownLatch(1);
+    final List<Long> sentAt = new CopyOnWriteArrayList<>();
+    final List<byte[]> sent = new CopyOnWriteArrayList<>();
+    final List<String> failures = new CopyOnWriteArrayList<>();
+    final Mcv2Channel channel = this.pacerSampleChannel(clock, sentAt, sent, PACER_SAMPLE_SEND_NANOSECONDS, sender);
+    final Mcv2 encoder = this.pacerSampleEncoder(clock, PACER_SAMPLE_ENCODE_NANOSECONDS, worker);
+    final Mcv2Result result = new Mcv2Result(
+      configuration,
+      channel,
+      null,
+      () -> this.readPacerSampleClock(clock, lastRead),
+      Runnable::run,
+      _ -> encoder,
+      nanoseconds -> this.sleepUntilSenderStops(clock, lastRead, marker, sleeping, nanoseconds)
+    );
+    final List<Mcv2Pacer.Change> changes = new ArrayList<>();
+    result.setPacingListener(changes::add);
+    try {
+      this.startPacerSample(result, clock, sent, worker, sender, failures);
+      final Mcv2Result.Arrival arrival = new Mcv2Result.Arrival(new byte[64 * 32 * 3], 64, 32, 0, Mcv2Pacer.Preset.ONLY);
+      marker.set(1);
+      result.send(encoder, arrival, 2);
+      this.assertNoPacerFailures(failures);
+      final boolean senderSleeping = sleeping.await(WAIT_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS);
+      this.assertNoPacerFailures(failures);
+      final Thread senderThread = requireNonNull(sender.get());
+      final String message = "Expected thread %s to be sleeping, but it was in state %s!".formatted(
+        senderThread.getName(),
+        senderThread.getState()
+      );
+      assertTrue(senderSleeping, message);
+
+      result.release();
+      result.start();
+
+      assertDoesNotThrow(() -> result.send(encoder, arrival, 3));
+      this.assertNoPacerFailures(failures);
+
+      final int changeCount = changes.size();
+      assertEquals(0, changeCount);
+    } finally {
+      result.release();
+    }
+  }
+
+  private void sleepUntilSenderStops(
+    final AtomicLong clock,
+    final ThreadLocal<Long> lastRead,
+    final AtomicInteger marker,
+    final CountDownLatch sleeping,
+    final long nanoseconds
+  ) throws InterruptedException {
+    final long target = requireNonNull(lastRead.get()) + nanoseconds;
+    if (marker.get() != 0) {
+      final CountDownLatch untilInterrupted = new CountDownLatch(1);
+      sleeping.countDown();
+      untilInterrupted.await();
+
+      return;
+    }
+
+    clock.accumulateAndGet(target, Math::max);
+  }
+
   @Test
   void shouldInterruptTheScreenWhenAnotherEncoderStopsThePipeline() throws InterruptedException {
     final Pool budget = this.interruptibleBudget();
@@ -4048,5 +4519,32 @@ final class Mcv2ResultTest {
   private enum FinishOutcome {
     ENCODES,
     FAILS,
+  }
+
+  private enum PacedTiming {
+    AT_CAP,
+    LATE,
+  }
+
+  private enum SlowPart {
+    SEND(PACER_SAMPLE_ENCODE_NANOSECONDS, SLOW_PACER_SEND_NANOSECONDS),
+    MIXED(30_000_000L, 10_000_000L),
+    UNCAPPED(PACER_SAMPLE_ENCODE_NANOSECONDS, SLOW_PACER_SEND_NANOSECONDS);
+
+    private final long encodeNanoseconds;
+    private final long sendNanoseconds;
+
+    SlowPart(final long encodeNanoseconds, final long sendNanoseconds) {
+      this.encodeNanoseconds = encodeNanoseconds;
+      this.sendNanoseconds = sendNanoseconds;
+    }
+
+    long getEncodeNanoseconds() {
+      return this.encodeNanoseconds;
+    }
+
+    long getSendNanoseconds() {
+      return this.sendNanoseconds;
+    }
   }
 }

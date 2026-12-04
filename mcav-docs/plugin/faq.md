@@ -56,11 +56,11 @@ not decode yet starts; loading it reloads the client's resources, a hitch of a s
 
 ## Why does a player see the dithered maps on an MCV2 screen?
 
-Until their client has loaded the MCV2 pack, and for good when they declined it or their client could not load it (the
-chat tells them). A screen is also dithered for everyone when no item frame holds its top-left map (build it with
-`/mcav screen`, and start the screen while a player is near it: the server only sees the item frames of loaded chunks),
-when eight MCV2 screens already play, or when even the fastest encoder cannot keep up on the threads of
-`mcv2.encoder-threads`; the command that started it says which.
+Until about 6 seconds after their client has loaded the MCV2 pack, and for good when they declined it or their client
+could not load it (the chat tells them). A screen is also dithered for everyone when no item frame holds its top-left
+map (build it with `/mcav screen`, and start the screen while a player is near it: the server only sees the item frames
+of loaded chunks), when eight MCV2 screens already play, or when even the fastest encoder cannot keep up on the threads
+of `mcv2.encoder-threads`; the command that started it says which.
 
 An MCV2 command refuses a screen whose top-left map hangs in more than one item frame, and names the place of each:
 remove the other walls, or build each screen with its own map id.
@@ -94,9 +94,9 @@ vanilla's plus the decoder.
 ## Do players who join later see an MCV2 screen?
 
 Yes. A player who joins, rejoins or changes world while a screen plays for `@a` (or for a selector that matches them) is
-offered the MCV2 pack on the spot and sees the dithered maps until it has loaded. The screen keeps the chunks of its
-hidden page frames loaded until it is released, so players who walk away and come back see it too. Start a screen while
-a player is near its wall: the server only knows the item frames of loaded chunks.
+offered the MCV2 pack on the spot and sees the dithered maps until about 6 seconds after it has loaded. The screen keeps
+the chunks of its hidden page frames loaded until it is released, so players who walk away and come back see it too.
+Start a screen while a player is near its wall: the server only knows the item frames of loaded chunks.
 
 ---
 

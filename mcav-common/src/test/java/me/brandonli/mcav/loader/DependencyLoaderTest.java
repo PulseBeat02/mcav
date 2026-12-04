@@ -191,10 +191,10 @@ final class DependencyLoaderTest {
 
   @Test
   @ResourceLock(Resources.SYSTEM_ERR)
-  void shouldSendFfmpegErrorsToTheJavaLogOnceTheNativesAreLoaded() {
+  void shouldSendFfmpegErrorsToTheDebugLogOnceTheNativesAreLoaded() {
     final DependencyLoader loader = new DependencyLoader();
     loader.loadModules();
-    avutil.av_log_set_level(avutil.AV_LOG_INFO);
+    avutil.av_log_set_level(avutil.AV_LOG_QUIET);
     avutil.av_log_set_callback((Callback_Pointer_int_String_Pointer) null);
     final PrintStream standardError = System.err;
     final ByteArrayOutputStream captured = new ByteArrayOutputStream();
@@ -209,7 +209,8 @@ final class DependencyLoaderTest {
     final String log = captured.toString(StandardCharsets.UTF_8);
 
     final int level = avutil.av_log_get_level();
-    final boolean forwarded = log.contains("mcav ffmpeg log marker");
+    final String expected = "DEBUG me.brandonli.mcav.loader.FfmpegLogForwarder - FFmpeg logged \"mcav ffmpeg log marker\".";
+    final boolean forwarded = log.lines().anyMatch(line -> line.endsWith(expected));
     assertEquals(avutil.AV_LOG_ERROR, level);
     assertTrue(forwarded, log);
   }

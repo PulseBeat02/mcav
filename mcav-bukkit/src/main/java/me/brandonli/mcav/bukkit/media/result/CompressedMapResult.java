@@ -88,10 +88,11 @@ import org.slf4j.LoggerFactory;
  * on a later server tick. Serialize frame delivery with lifecycle operations unless this class explicitly provides
  * locking, and never mutate an input buffer concurrently with conversion.
  *
- * <p>This class is thread-safe: processing, start and release are serialized by an internal lock. The result owns any
- * dithering pool it creates, but does not own the supplied algorithm. Release waits for the current process call to
- * leave the lock; start permits reuse, with a new encoder created on the next frame. The picture for a player who
- * joins is sent from an asynchronous Bukkit task under the same lock, so the server thread never waits for a frame.
+ * <p>This class is thread-safe: processing and release are serialized by an internal lock; start takes only a second,
+ * short lock, so it never waits for a frame in progress. The result owns any dithering pool it creates, but does not
+ * own the supplied algorithm. Release waits for the current process call to leave the lock; start permits reuse, with a
+ * new encoder created on the next frame. The picture for a player who joins is sent from an asynchronous Bukkit task
+ * under the processing lock, so neither a start nor a join makes the server thread wait for a frame.
  *
  * {@snippet :
  * final CompressedMapResult result = new CompressedMapResult(configuration);
@@ -127,11 +128,13 @@ public final class CompressedMapResult implements DitherResultStep {
   private final Map<UUID, Object> activeViewers;
   private final Map<Integer, BitSet> sentPixels;
   private final Lock lock;
+  // Taken after lock, never before it, so start never waits for a frame.
+  private final Lock lifecycleLock;
 
   private @Nullable DeltaMapEncoder encoder;
   private @Nullable ForkJoinPool ditherPool;
   private @Nullable Listener joinListener;
-  private boolean released;
+  private volatile boolean released;
   private long processedFrames;
 
   /**
@@ -168,25 +171,27 @@ public final class CompressedMapResult implements DitherResultStep {
     this.activeViewers = new HashMap<>();
     this.sentPixels = new TreeMap<>();
     this.lock = new ReentrantLock();
+    this.lifecycleLock = new ReentrantLock();
   }
 
   /**
    * Accepts frames again and listens for players who join, to send them the current picture. The encoder itself is
    * created lazily when the first frame arrives, because the frame size is unknown until then. Starting undoes a
    * previous {@link #release()}, so the same result can show a second video, the way every other result of this
-   * module can.
+   * module can. Starting does not wait for a frame in progress or for the clear of a release in progress, so the main
+   * thread can call it while frames already arrive; the next frame is still processed after that clear.
    *
    * @throws IllegalStateException if no plugin has been injected
    * @since 1.0.0
    */
   @Override
   public void start() {
-    this.lock.lock();
+    this.lifecycleLock.lock();
     try {
       this.listenForJoins();
       this.released = false;
     } finally {
-      this.lock.unlock();
+      this.lifecycleLock.unlock();
     }
   }
 
@@ -200,12 +205,11 @@ public final class CompressedMapResult implements DitherResultStep {
   public void release() {
     this.lock.lock();
     try {
-      if (this.released) {
+      final boolean marked = this.markReleasedAndStopListening();
+      if (!marked) {
         return;
       }
 
-      this.released = true;
-      this.stopListeningForJoins();
       this.encoder = null;
       this.activeViewers.clear();
       this.sentPixels.clear();
@@ -277,6 +281,22 @@ public final class CompressedMapResult implements DitherResultStep {
       }
     } finally {
       this.lock.unlock();
+    }
+  }
+
+  private boolean markReleasedAndStopListening() {
+    this.lifecycleLock.lock();
+    try {
+      if (this.released) {
+        return false;
+      }
+
+      this.released = true;
+      this.stopListeningForJoins();
+
+      return true;
+    } finally {
+      this.lifecycleLock.unlock();
     }
   }
 
