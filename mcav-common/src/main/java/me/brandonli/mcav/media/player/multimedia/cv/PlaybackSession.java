@@ -337,7 +337,7 @@ final class PlaybackSession {
     final long length = grabber.getLengthInTime();
     final VideoTimestamps timestamps = this.createTimestamps(frameRate, length);
     final OriginalAudioMetadata decodedAudioMetadata = this.createAudioMetadata(grabber);
-    @Nullable Frame frame = this.grab(grabber, streams);
+    @Nullable Frame frame = this.grabFirstFrame(grabber, streams, length);
     while (frame != null && this.running.get()) {
       if (wantsVideo && this.hasImage(frame)) {
         this.enqueueVideo(frame, decodedVideoMetadata, timestamps);
@@ -379,6 +379,22 @@ final class PlaybackSession {
   private boolean hasSamples(final Frame frame) {
     final Buffer[] samples = frame.samples;
     return samples != null && samples.length > 0;
+  }
+
+  // only a play from the start of media of known length must yield a frame
+  private @Nullable Frame grabFirstFrame(final FrameGrabber grabber, final DecodedStreams streams, final long length)
+    throws FrameGrabber.Exception {
+    final @Nullable Frame frame = this.grab(grabber, streams);
+    final boolean fromStart = this.startMicroseconds <= 0;
+    if (frame == null && fromStart && length > 0) {
+      // a loop would fail the same way again
+      this.seekable = false;
+
+      final String message = "Media ended before its first frame!";
+      throw new FrameGrabber.Exception(message);
+    }
+
+    return frame;
   }
 
   private @Nullable Frame grab(final FrameGrabber grabber, final DecodedStreams streams) throws FrameGrabber.Exception {

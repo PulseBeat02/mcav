@@ -368,6 +368,32 @@ final class ScriptedPlayerTest {
   }
 
   @Test
+  void shouldNotSeekMediaThatYieldedNoFrameFromItsStart() throws Exception {
+    final ScriptedPlayer player = new ScriptedPlayer(ScriptedPlayerTest::emptyMediaOfKnownLength);
+    final List<String> reports = Collections.synchronizedList(new ArrayList<>());
+    player.setExceptionHandler((message, _) -> reports.add(message));
+    try {
+      final boolean started = player.start(VIDEO);
+      awaitEnd(player);
+
+      final boolean seeked = player.seek(0L);
+      final List<String> recordedReports = List.copyOf(reports);
+      final List<String> expected = List.of("Failed to decode media.");
+      assertTrue(started);
+      assertFalse(seeked, "a loop must not start media again that yielded no frame");
+      assertEquals(expected, recordedReports);
+    } finally {
+      player.release();
+    }
+  }
+
+  private static ScriptedFrameGrabber emptyMediaOfKnownLength() {
+    final ScriptedFrameGrabber grabber = ScriptedFrameGrabber.of();
+    grabber.setLength(MEDIA_LENGTH_MICROSECONDS);
+    return grabber;
+  }
+
+  @Test
   void shouldKeepPlayingWhenASeekCannotOpenTheSourceAgain() {
     final ScriptedPlayer player = new ScriptedPlayer(ScriptedPlayerTest::endlessVideo);
     final List<String> reports = Collections.synchronizedList(new ArrayList<>());

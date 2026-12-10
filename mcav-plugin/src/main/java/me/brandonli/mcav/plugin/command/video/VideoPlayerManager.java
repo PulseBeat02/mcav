@@ -487,7 +487,8 @@ public final class VideoPlayerManager {
   /**
    * Makes the videos play again from their start whenever they end, or stop at their end. A video is checked for its
    * end twice a second, off the main thread. Only the players that decode with FFmpeg or OpenCV restart a video; a
-   * live stream or a camera has no end to restart from.
+   * live stream or a camera has no end to restart from, and media that yielded no frame from its start is not
+   * restarted.
    *
    * @param looping true to loop
    * @since 1.0.0
