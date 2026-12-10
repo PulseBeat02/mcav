@@ -55,6 +55,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.zip.ZipFile;
+import me.brandonli.mcav.bukkit.media.map.MapPacketFactory;
 import me.brandonli.mcav.bukkit.resourcepack.provider.PackHosting;
 import me.brandonli.mcav.bukkit.resourcepack.provider.http.HttpHosting;
 import me.brandonli.mcav.bukkit.testing.FakeServer;
@@ -241,6 +242,17 @@ final class Mcv2PackServerTest {
         slots.add(slotDescription);
       }
       return slots;
+    }
+  }
+
+  @Test
+  void shouldClearTheMapsOfTheLeasedScreenForEveryViewer() {
+    final Mcv2PackServer.Lease lease = this.packs.open(this.screen(SCREEN_WIDTH, Set.of(ALICE, BOB)));
+    final Mcv2Configuration configuration = lease.getConfiguration();
+    final Collection<UUID> viewers = configuration.getViewers();
+    try (final MockedStatic<MapPacketFactory> packets = Mockito.mockStatic(MapPacketFactory.class)) {
+      lease.clearMaps();
+      packets.verify(() -> MapPacketFactory.clear(viewers, configuration.getMap(), 15));
     }
   }
 

@@ -705,8 +705,8 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   }
 
   /**
-   * Handles {@code /mcav mcv2 stop}: stops the stream, also one whose file is still being read, and removes the screen's
-   * page frames.
+   * Handles {@code /mcav mcv2 stop}: stops the stream, also one whose file is still being read, removes the screen's page
+   * frames and clears its maps for the stream's viewers.
    *
    * @param sender who ran the command
    * @since 1.0.0
@@ -756,6 +756,7 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
 
     final Mcv2PackServer.@Nullable Lease slot = this.lease;
     if (slot != null) {
+      slot.clearMaps();
       slot.close();
       this.lease = null;
     }

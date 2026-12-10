@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -48,6 +49,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import me.brandonli.mcav.bukkit.BukkitModule;
+import me.brandonli.mcav.bukkit.media.map.MapPacketFactory;
 import me.brandonli.mcav.bukkit.resourcepack.provider.PackHosting;
 import me.brandonli.mcav.bukkit.resourcepack.provider.http.HttpHosting;
 import net.kyori.adventure.resource.ResourcePackInfo;
@@ -932,11 +934,27 @@ public final class Mcv2PackServer {
     }
 
     /**
+     * Clears the screen's maps for the configuration's viewers, so that a screen which later takes this lease's stream id
+     * is not drawn over the anchors the maps keep; offline viewers are skipped.
+     *
+     * <p>Call it once the channel that drew the screen is closed, so that no anchor follows the clear, and before
+     * {@link #close()}, so that no other screen takes the stream id first.
+     *
+     * @since 1.0.0
+     */
+    public void clearMaps() {
+      final Collection<UUID> viewers = this.configuration.getViewers();
+      final int startMapId = this.configuration.getMap();
+      final int count = this.configuration.getColumns() * this.configuration.getRows();
+      MapPacketFactory.clear(viewers, startMapId, count);
+    }
+
+    /**
      * Gives the lease's slots back: they stay in the pack, free for the next screen of their size, for a minute, then
      * leave it; the players are asked to remove a pack with no slot left.
      *
-     * <p>Closing is idempotent and releases only slot ownership. Release the associated result or channel
-     * first; closing the lease does not stop encoding or remove entities.
+     * <p>Closing is idempotent and releases only slot ownership. Release the associated result or channel first; closing
+     * the lease does not stop encoding, remove entities or clear the screen's maps ({@link #clearMaps()}).
      *
      * @since 1.0.0
      */
