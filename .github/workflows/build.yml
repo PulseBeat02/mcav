@@ -602,7 +602,6 @@ jobs:
       - *compile-only-build-cache
       - *restore-dependencies
 
-      # 8 of the 15 minutes for 5 of the 10 tests keeps each iteration at least as long as in one run of all
       - name: Concurrency tests
         timeout-minutes: 15
         shell: bash
