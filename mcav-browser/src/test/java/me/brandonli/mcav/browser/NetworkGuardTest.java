@@ -44,6 +44,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -78,6 +79,7 @@ class NetworkGuardTest {
   private static final String PRIVATE_HOST_SUFFIX = ".private.test";
 
   private static final String TARGET_ENDED_MESSAGE = "the target connection ended";
+  private static final String CLIENT_GREETED_MESSAGE = "a new client is greeted";
   private static final String IPV4_PREFIX_MESSAGE = "an IPv4 address needs no prefix";
   private static final String TRANSLATED_PRIVATE_MESSAGE = "10.0.0.1 through the translator";
 
@@ -552,10 +554,19 @@ class NetworkGuardTest {
       new Socket(LOOPBACK, guard.getPort()).close();
     }
 
-    final Socket client = this.client(guard);
-    final byte[] greetingAnswer = this.exchange(client, GREETING, 2);
-    final byte[] expectedGreetingAnswer = new byte[] { 5, 0 };
-    assertArrayEquals(expectedGreetingAnswer, greetingAnswer);
+    Await.until(CLIENT_GREETED_MESSAGE, () -> this.greetNewClient(guard));
+  }
+
+  private boolean greetNewClient(final NetworkGuard guard) {
+    try (final Socket client = new Socket(LOOPBACK, guard.getPort())) {
+      client.setSoTimeout(READ_TIMEOUT_MILLISECONDS);
+      final byte[] greetingAnswer = this.exchange(client, GREETING, 2);
+      final byte[] expectedGreetingAnswer = new byte[] { 5, 0 };
+      return Arrays.equals(expectedGreetingAnswer, greetingAnswer);
+    } catch (final IOException exception) {
+      // turned away while the guard still frees the slots of the ended connections
+      return false;
+    }
   }
 
   @Test
