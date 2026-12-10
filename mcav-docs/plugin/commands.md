@@ -516,7 +516,7 @@ They have no sound. Stream files live in the plugin's `mcv2` folder; a name that
 |-----------------|----------------------------------------------------------|
 | Usage           | `/mcav mcv2 stop`                                        |
 | Permission      | `mcav.command.mcv2.play`                                 |
-| Description     | Stops the stream, also one whose file is still being read, and gives its slot of the pack back |
+| Description     | Stops the stream, also one whose file is still being read, clears the screen's maps for the stream's viewers, and gives its slot of the pack back |
 | Arguments       | None                                                     |
 
 ## Filters

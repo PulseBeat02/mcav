@@ -170,6 +170,9 @@ public final class Mcv2Channel {
    * Removes the screen's page frames and stops checking tracking and measuring the viewers' distances.
    * Call on the main thread.
    *
+   * <p>The screen's maps keep their anchors: clear them with {@link Mcv2PackServer.Lease#clearMaps()} before the lease is
+   * closed, or a screen that later takes the lease's stream id is drawn over them.
+   *
    * @since 1.0.0
    */
   public void close() {

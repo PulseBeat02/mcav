@@ -96,6 +96,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
@@ -309,6 +310,53 @@ final class Mcv2PlayCommandTest {
       verify(this.sender).sendMessage(Message.MCV2_STOP.build());
       verify(this.lease, Mockito.times(2)).close();
       verify(this.packs, never()).shutdown();
+    }
+  }
+
+  @Test
+  void shouldClearTheMapsAfterTheChannelClosesOnAStop() throws IOException, InterruptedException {
+    final Path file = this.archive(Mcv2PlaybackTest.stream());
+    try (final MockedConstruction<Mcv2Channel> channels = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+      this.command.stop(this.sender);
+
+      final Mcv2Channel opened = channels.constructed().getFirst();
+      final InOrder order = Mockito.inOrder(opened, this.lease);
+      order.verify(opened).close();
+      order.verify(this.lease).clearMaps();
+      order.verify(this.lease).close();
+    }
+  }
+
+  @Test
+  void shouldClearTheMapsOfAReplacedStreamBeforeTheNextOneOpens() throws IOException, InterruptedException {
+    final Path file = this.archive(Mcv2PlaybackTest.stream());
+    try (final MockedConstruction<Mcv2Channel> channels = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+
+      final Mcv2Channel next = channels.constructed().getLast();
+      final InOrder order = Mockito.inOrder(this.lease, next);
+      order.verify(this.lease).clearMaps();
+      order.verify(this.lease).close();
+      order.verify(next).open();
+    }
+  }
+
+  @Test
+  void shouldClearTheMapsWhenThePluginStops() throws IOException, InterruptedException {
+    final Path file = this.archive(Mcv2PlaybackTest.stream());
+    try (final MockedConstruction<Mcv2Channel> _ = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+      when(this.plugin.getMcv2Support()).thenThrow(IllegalStateException.class);
+      this.command.shutdown();
+
+      verify(this.lease).clearMaps();
+      verify(this.lease).close();
     }
   }
 
