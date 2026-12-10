@@ -71,6 +71,7 @@ import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Decoder;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2FileEncoder;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2PackServer;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Viewers;
+import me.brandonli.mcav.bukkit.media.mcv2.transport.TransportPages;
 import me.brandonli.mcav.plugin.MCAVSandbox;
 import me.brandonli.mcav.plugin.listener.OnlinePlayers;
 import me.brandonli.mcav.plugin.locale.Message;
@@ -102,6 +103,7 @@ import org.mockito.invocation.InvocationOnMock;
 final class Mcv2PlayCommandTest {
 
   private static final String SCREEN_SIZE = "5x3";
+  private static final String NARROW_SCREEN_SIZE = "1x3";
   private static final int MAP_ID = 20;
 
   private static final int TICKS = 2;
@@ -621,6 +623,87 @@ final class Mcv2PlayCommandTest {
     verify(this.sender, Mockito.times(2)).sendMessage(Message.MCV2_SIZE_ERROR.build());
     verify(this.packs, never()).open(any());
     verify(TestServer.getScheduler(), never()).runTaskTimerAsynchronously(any(Plugin.class), any(Runnable.class), anyLong(), anyLong());
+  }
+
+  @Test
+  void shouldRefuseAStreamWithAKeyframeOverTheKeyBank() throws IOException, InterruptedException {
+    final List<byte[]> frames = new ArrayList<>(Mcv2PlaybackTest.stream());
+    frames.add(this.frameOfPages(3, 3, 3));
+    final Path file = this.archive(frames);
+    try (final MockedConstruction<Mcv2Channel> channels = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, NARROW_SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+
+      verify(this.sender).sendMessage(Message.MCV2_FRAME_ERROR.build("a keyframe takes 3 map pages, the screen holds 2 for keyframes"));
+      verify(this.sender, never()).sendMessage(Message.MCV2_PLAY.build());
+      verify(this.packs, never()).open(any());
+
+      final boolean empty = channels.constructed().isEmpty();
+      assertTrue(empty);
+    }
+  }
+
+  @Test
+  void shouldRefuseAStreamWithAPFrameOverThePBank() throws IOException, InterruptedException {
+    final List<byte[]> frames = new ArrayList<>(Mcv2PlaybackTest.stream());
+    frames.add(this.frameOfPages(3, 0, 2));
+    final Path file = this.archive(frames);
+    try (final MockedConstruction<Mcv2Channel> channels = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, NARROW_SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+
+      verify(this.sender).sendMessage(Message.MCV2_FRAME_ERROR.build("a P frame takes 2 map pages, the screen holds 1 for P frames"));
+      verify(this.sender, never()).sendMessage(Message.MCV2_PLAY.build());
+      verify(this.packs, never()).open(any());
+
+      final boolean empty = channels.constructed().isEmpty();
+      assertTrue(empty);
+    }
+  }
+
+  @Test
+  void shouldPlayAStreamWhoseFramesFillTheirBanks() throws IOException, InterruptedException {
+    final List<byte[]> frames = new ArrayList<>(Mcv2PlaybackTest.stream());
+    frames.add(this.frameOfPages(3, 3, 2));
+    frames.add(this.frameOfPages(4, 3, 1));
+    final Path file = this.archive(frames);
+    try (final MockedConstruction<Mcv2Channel> _ = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, NARROW_SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+
+      verify(this.sender).sendMessage(Message.MCV2_PLAY.build());
+      verify(this.sender).sendMessage(any(Component.class));
+      verify(this.packs).open(any());
+    }
+  }
+
+  @Test
+  void shouldKeepPlayingTheStreamBeforeARefusedOne() throws IOException, InterruptedException {
+    final Path firstFile = this.archive(Mcv2PlaybackTest.stream());
+    final List<byte[]> frames = new ArrayList<>(Mcv2PlaybackTest.stream());
+    frames.add(this.frameOfPages(3, 3, 5));
+    final Path file = this.archive(frames);
+    try (final MockedConstruction<Mcv2Channel> channels = Mockito.mockConstruction(Mcv2Channel.class)) {
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, firstFile.toString());
+      this.runHandedOver();
+      final Mcv2Channel channel = channels.constructed().getFirst();
+
+      this.command.play(this.sender, this.selector, SCREEN_SIZE, MAP_ID, TICKS, file.toString());
+      this.runHandedOver();
+
+      verify(this.sender).sendMessage(Message.MCV2_FRAME_ERROR.build("a keyframe takes 5 map pages, the screen holds 4 for keyframes"));
+      verify(this.task, never()).cancel();
+      verify(channel, never()).close();
+      verify(this.lease, never()).close();
+    }
+  }
+
+  private byte[] frameOfPages(final long frameId, final long referenceId, final int pages) {
+    final byte[] frame = new byte[pages * TransportPages.capacity()];
+    Mcv2Decoder.putUnsignedInt(frame, Mcv2Decoder.FRAME_ID_OFFSET, frameId);
+    Mcv2Decoder.putUnsignedInt(frame, Mcv2Decoder.REFERENCE_ID_OFFSET, referenceId);
+
+    return frame;
   }
 
   @Test

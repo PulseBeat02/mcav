@@ -129,6 +129,15 @@ public interface Message extends LocaleTools {
   UniComponent<String> MCV2_FILE_ERROR = LocaleTools.direct("mcav.command.mcv2.file.error", null);
 
   /**
+   * Key {@code mcav.command.mcv2.frame.error}: a frame of the stream given to {@code /mcav mcv2 play} or
+   * {@code /mcav mcv2 stream} needs more map pages than the screen holds for its kind, so the stream is not played;
+   * the reason is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV2_FRAME_ERROR = LocaleTools.direct("mcav.command.mcv2.frame.error", null);
+
+  /**
    * Key {@code mcav.command.mcv2.pacing}: an MCV2 screen stepped down or back up the frame rates its encoder budget
    * sustains; what it chose and why is inserted.
    *
