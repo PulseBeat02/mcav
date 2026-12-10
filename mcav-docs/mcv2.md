@@ -1570,7 +1570,8 @@ smaller video sizes it may step down to, and the `resizer` offers a size's pack 
 length (a little-endian 32-bit integer) and its bytes. Every keyframe fits the key bank and every P frame the P bank of
 the page slots a wall of the video's own size has by default (one map for every 128x128 pixels, eight slots at most),
 and a wall whose P bank is empty gets every frame as a keyframe, because a screen drops a frame that doesn't fit, and a
-stream encoded ahead can't send a fresh keyframe to recover. If you play a stream encoded before P frames predicted from
+stream encoded ahead can't send a fresh keyframe to recover. `/mcav mcv2 play` and `stream` refuse such a stream before
+it plays and name the frame's pages and the bank's slots. If you play a stream encoded before P frames predicted from
 the last keyframe, it draws only each keyframe and the P frame after it, so encode the file again. Encode off the main
 thread:
 

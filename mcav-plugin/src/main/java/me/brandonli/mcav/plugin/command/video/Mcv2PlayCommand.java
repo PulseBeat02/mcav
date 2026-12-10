@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Pool;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Settings;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Channel;
@@ -49,6 +50,7 @@ import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Decoder.Frame;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2FileEncoder;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2PackServer;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2Viewers;
+import me.brandonli.mcav.bukkit.media.mcv2.transport.TransportPages;
 import me.brandonli.mcav.plugin.MCAVSandbox;
 import me.brandonli.mcav.plugin.command.AnnotationCommandFeature;
 import me.brandonli.mcav.plugin.command.SuggestionProvider;
@@ -175,12 +177,13 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   }
 
   /**
-   * Handles {@code /mcav mcv2 play <playerSelector> <blockDimensions> <mapId> <ticks> <file>}: plays an MCV2 stream,
-   * a file of frames each preceded by its length as a little-endian 32-bit number, one frame every {@code ticks}
-   * server ticks, on the wall built with {@code /mcav screen}. The players are sent the MCV2 pack first; playback
-   * starts over from the first frame whenever a player starts watching. Replaces the stream played before. The file is
-   * read off the main thread, and the screen opens once it is read, unless another play, stream or stop command came
-   * in the meantime.
+   * Handles {@code /mcav mcv2 play <playerSelector> <blockDimensions> <mapId> <ticks> <file>}: plays an MCV2 stream, a
+   * file of frames each preceded by its length as a little-endian 32-bit number, one frame every {@code ticks} server
+   * ticks, on the wall built with {@code /mcav screen}. The players are sent the MCV2 pack first; playback starts over
+   * from the first frame whenever a player starts watching. Replaces the stream played before. The file is read off the
+   * main thread, and the screen opens once it is read, unless another play, stream or stop command came in the
+   * meantime. Refuses a stream with a frame that needs more map pages than the screen holds for its kind, the key bank
+   * for a keyframe and the P bank for a P frame; the stream played before goes on.
    *
    * <p>Requires the permission {@code mcav.command.mcv2.play}.
    *
@@ -214,10 +217,11 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   }
 
   /**
-   * Handles {@code /mcav mcv2 stream <playerSelector> <blockDimensions> <mapId> <framesPerSecond> <file>}: plays an MCV2 stream
-   * like {@code /mcav mcv2 play}, but at a frame rate, on its own thread: a server runs 20 ticks a second, and a stream
-   * of 30 or 60 frames a second is sent between them, the way the encoder's frames are. Replaces the stream played
-   * before.
+   * Handles {@code /mcav mcv2 stream <playerSelector> <blockDimensions> <mapId> <framesPerSecond> <file>}: plays an
+   * MCV2 stream like {@code /mcav mcv2 play}, but at a frame rate, on its own thread: a server runs 20 ticks a second,
+   * and a stream of 30 or 60 frames a second is sent between them, the way the encoder's frames are. Replaces the
+   * stream played before. Refuses a stream with a frame that needs more map pages than the screen holds for its kind,
+   * the key bank for a keyframe and the P bank for a P frame; the stream played before goes on.
    *
    * <p>Requires the permission {@code mcav.command.mcv2.play}.
    *
@@ -286,15 +290,32 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     try {
       final Path streamFile = this.prepareStreamFile(file);
       final List<byte[]> frames = this.read(streamFile);
+      final FramePages pages = this.countMostPages(frames);
       final byte[] firstFrame = frames.getFirst();
       final Frame first = Mcv2Decoder.parse(firstFrame);
-      return () -> this.openIfCurrent(load, sender, playerSelector, blocks, mapId, frames, first, start);
+      return () -> this.openIfCurrent(load, sender, playerSelector, blocks, mapId, frames, first, pages, start);
     } catch (final IOException | RuntimeException exception) {
       final @Nullable String detail = exception.getMessage();
       final String reason = String.valueOf(detail);
       final Component message = Message.MCV2_FILE_ERROR.build(reason);
       return () -> this.reportIfCurrent(load, sender, message);
     }
+  }
+
+  private FramePages countMostPages(final List<byte[]> frames) {
+    final int keyframe = frames.stream().filter(this::isKeyframe).mapToInt(this::countPages).max().orElse(0);
+    final int predicted = frames.stream().filter(Predicate.not(this::isKeyframe)).mapToInt(this::countPages).max().orElse(0);
+    return new FramePages(keyframe, predicted);
+  }
+
+  private boolean isKeyframe(final byte[] frame) {
+    final long frameId = Mcv2Decoder.readUnsignedInt(frame, Mcv2Decoder.FRAME_ID_OFFSET);
+    final long referenceId = Mcv2Decoder.readUnsignedInt(frame, Mcv2Decoder.REFERENCE_ID_OFFSET);
+    return frameId == referenceId;
+  }
+
+  private int countPages(final byte[] frame) {
+    return TransportPages.pageCount(frame.length);
   }
 
   private void reportIfCurrent(final long load, final CommandSender sender, final Component message) {
@@ -311,6 +332,7 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     final int mapId,
     final List<byte[]> frames,
     final Frame first,
+    final FramePages pages,
     final Consumer<Mcv2Playback> start
   ) {
     if (load != this.loads) {
@@ -327,6 +349,13 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     final Optional<Mcv2Configuration> foundConfiguration = support.configure(sender, blocks, resolution, mapId, settings, viewers);
     final @Nullable Mcv2Configuration configuration = foundConfiguration.orElse(null);
     if (configuration == null) {
+      return;
+    }
+
+    final @Nullable String unfit = this.findUnfitFrame(pages, configuration);
+    if (unfit != null) {
+      final Component message = Message.MCV2_FRAME_ERROR.build(unfit);
+      sender.sendMessage(message);
       return;
     }
 
@@ -348,6 +377,20 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     final Mcv2Playback playback = new Mcv2Playback(opened, frames, firstFrameId);
     this.playback = playback;
     start.accept(playback);
+  }
+
+  private @Nullable String findUnfitFrame(final FramePages pages, final Mcv2Configuration configuration) {
+    final int keySlots = configuration.getKeySlots();
+    if (pages.keyframe() > keySlots) {
+      return "a keyframe takes %s map pages, the screen holds %s for keyframes".formatted(pages.keyframe(), keySlots);
+    }
+
+    final int predictedSlots = configuration.getPredictedSlots();
+    if (pages.predicted() > predictedSlots) {
+      return "a P frame takes %s map pages, the screen holds %s for P frames".formatted(pages.predicted(), predictedSlots);
+    }
+
+    return null;
   }
 
   /**
@@ -797,6 +840,8 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
       this.thread.interrupt();
     }
   }
+
+  private record FramePages(int keyframe, int predicted) {}
 
   // re-interrupts around every read: code on the thread, such as an instrumenting agent, may clear the interrupt
   private static final class StoppableFrames implements Mcv2FileEncoder.FrameReader {
