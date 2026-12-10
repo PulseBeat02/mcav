@@ -18,21 +18,28 @@
 package me.brandonli.mcav.utils;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * Exception class for input metadata errors.
+ * Thrown when the metadata of a media source cannot be read, for example because the source cannot be opened or has
+ * no track of the requested kind.
+ *
+ * <p>This is an {@link MCAVException}: the failure comes from the content of the media or from reading it,
+ * which the caller usually cannot check in advance, so it is neither an {@link IllegalArgumentException} nor an
+ * {@link IllegalStateException}. Callers that can recover, for example by skipping the source, catch it explicitly.
+ *
+ * @since 1.0.0
  */
-public class InputMetadataException extends AssertionError {
+public final class InputMetadataException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = -2964304434518823943L;
 
-  InputMetadataException(final @Nullable String message) {
+  InputMetadataException(final String message) {
     super(message);
   }
 
-  InputMetadataException(final @Nullable String message, final @Nullable Throwable cause) {
+  InputMetadataException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

@@ -17,6 +17,8 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video;
 
+import com.google.common.base.Preconditions;
+import com.google.common.primitives.Ints;
 import me.brandonli.mcav.utils.opencv.ImageUtils;
 import org.bytedeco.opencv.global.opencv_imgproc;
 import org.bytedeco.opencv.opencv_core.Mat;
@@ -24,35 +26,52 @@ import org.bytedeco.opencv.opencv_core.Point;
 import org.bytedeco.opencv.opencv_core.Scalar;
 
 /**
- * A video filter that draws a rectangle on the video frame.
+ * Draws a rectangle outline onto every frame.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class RectangleFilter extends MatVideoFilter {
+public final class RectangleFilter extends MatVideoFilter {
 
   private final Point topLeft;
   private final Point bottomRight;
   private final Scalar color;
 
   /**
-   * Constructs a RectangleFilter with specified coordinates and color.
+   * Creates a new rectangle filter.
    *
-   * @param x          The x-coordinate of the top-left corner of the rectangle.
-   * @param y          The y-coordinate of the top-left corner of the rectangle.
-   * @param width      The width of the rectangle.
-   * @param height     The height of the rectangle.
-   * @param colorScalar An array representing the color in BGR format, e.g., {255, 0, 0} for blue.
+   * @param left   the x coordinate of the top left corner
+   * @param top    the y coordinate of the top left corner
+   * @param width  the width of the rectangle, which must be positive
+   * @param height the height of the rectangle, which must be positive
+   * @param color  the blue, green, and red components of the color, normally 0 to 255; the non-null array is copied
+   * @throws IllegalArgumentException if either size is not positive
+   * @throws NullPointerException     if {@code color} is null
+   * @since 1.0.0
    */
-  public RectangleFilter(final int x, final int y, final int width, final int height, final double[] colorScalar) {
-    this.topLeft = new Point(x, y);
-    this.bottomRight = new Point(x + width, y + height);
-    this.color = ImageUtils.toScalar(colorScalar);
+  public RectangleFilter(final int left, final int top, final int width, final int height, final double[] color) {
+    Preconditions.checkArgument(width > 0 && height > 0, "Rectangle size must be positive!");
+
+    this.topLeft = new Point(left, top);
+    // OpenCV draws both corners, so the opposite corner is the last pixel inside the rectangle
+    final long right = (long) left + width - 1;
+    final long bottom = (long) top + height - 1;
+    this.bottomRight = new Point(Ints.saturatedCast(right), Ints.saturatedCast(bottom));
+    this.color = ImageUtils.toScalar(color);
   }
 
   /**
-   * {@inheritDoc}
+   * Draws the rectangle outline onto the frame in place. Parts of the rectangle outside of the frame are cut off.
+   *
+   * @param matrix the 8-bit BGR matrix of the frame
+   * @return true, because the frame may have changed
+   * @since 1.0.0
    */
   @Override
-  boolean modifyMat(final Mat mat) {
-    opencv_imgproc.rectangle(mat, this.topLeft, this.bottomRight, this.color);
+  protected boolean modifyMat(final Mat matrix) {
+    opencv_imgproc.rectangle(matrix, this.topLeft, this.bottomRight, this.color);
+
     return true;
   }
 }

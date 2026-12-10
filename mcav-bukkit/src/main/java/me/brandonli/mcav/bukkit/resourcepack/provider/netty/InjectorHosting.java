@@ -17,9 +17,15 @@
  */
 package me.brandonli.mcav.bukkit.resourcepack.provider.netty;
 
+import java.nio.file.Path;
 import me.brandonli.mcav.bukkit.resourcepack.provider.PackHosting;
 
 /**
- * Represents a hosting interface for resource pack injectors.
+ * Hosts a resource pack on the port of the Minecraft server itself by inspecting new connections. Create
+ * instances with {@link PackHosting#injector(Path)}.
+ *
+ * <p>Implementations in this library are thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface InjectorHosting extends PackHosting {}

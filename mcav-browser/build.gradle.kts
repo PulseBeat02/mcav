@@ -1,50 +1,23 @@
+import me.brandonli.mcav.gradle.ModuleCoordinates
+
 plugins {
-    id("maven-publish")
+    id("mcav.browser")
 }
 
 dependencies {
-    // project dependencies
-    api("com.microsoft.playwright:playwright:1.62.0")
-    api("org.seleniumhq.selenium:selenium-java:4.49.0")
-    api("io.github.bonigarcia:webdrivermanager:6.3.4")
-    api("org.slf4j:jul-to-slf4j:2.1.0-alpha1")
+    // Exclude JOGL/GlueGen: JCEF's OpenGL canvas needs them, but mcav's off-screen renderer does not.
+    implementation(libs.jcefmaven) {
+        exclude(group = ModuleCoordinates.JCEF_MAVEN_GROUP, module = ModuleCoordinates.JOGL_MODULE)
+        exclude(group = ModuleCoordinates.JCEF_MAVEN_GROUP, module = ModuleCoordinates.GLUEGEN_RUNTIME_MODULE)
+    }
 
-    // provided
     compileOnlyApi(project(":mcav-common"))
 
-    // test dependencies
-    testImplementation("org.seleniumhq.selenium:selenium-java:4.49.0")
-    testImplementation("io.github.bonigarcia:webdrivermanager:6.3.4")
+    compileOnly(libs.osgi.annotation)
+
     testImplementation(project(":mcav-common"))
-}
+    testImplementation(libs.jimfs)
+    testImplementation(libs.xz)
 
-tasks {
-    java {
-        withSourcesJar()
-        withJavadocJar()
-    }
-    withType<Javadoc>().configureEach {
-        options.encoding = "UTF-8"
-    }
-}
-
-publishing {
-    repositories {
-        maven {
-            name = "brandonli"
-            url = uri("https://repo.brandonli.me/snapshots")
-            credentials(PasswordCredentials::class)
-            authentication {
-                create<BasicAuthentication>("basic")
-            }
-        }
-    }
-    publications {
-        create<MavenPublication>("maven") {
-            groupId = "me.brandonli"
-            artifactId = project.name
-            version = "${rootProject.version}"
-            from(components["java"])
-        }
-    }
+    testRuntimeOnly(libs.slf4j.simple)
 }

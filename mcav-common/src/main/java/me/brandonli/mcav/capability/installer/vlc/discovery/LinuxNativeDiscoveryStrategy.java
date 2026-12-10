@@ -36,32 +36,60 @@ package me.brandonli.mcav.capability.installer.vlc.discovery;
  * Copyright 2009-2025 Caprica Software Limited.
  */
 
-import uk.co.caprica.vlcj.binding.lib.LibC;
-import uk.co.caprica.vlcj.binding.support.runtime.RuntimeUtil;
+import java.nio.file.Path;
+import java.util.List;
+import me.brandonli.mcav.utils.os.Os;
+import me.brandonli.mcav.utils.os.OsUtils;
 
 /**
- * Default implementation of a native discovery strategy that searches directories on the Linux operating system.
+ * Finds {@code libvlc.so} and {@code libvlccore.so} in the well-known directories of Linux and other Unix
+ * systems. Versioned library names such as {@code libvlc.so.5} and {@code libvlccore.so.9.0.1} are recognized.
+ *
+ * <p>Instances hold no mutable state, but discovery sets environment variables of the process, so run one discovery at
+ * a time.
+ *
+ * @since 1.0.0
  */
-public class LinuxNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
+public final class LinuxNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
 
-  private static final String[] FILENAME_PATTERNS = new String[] { "libvlc\\.so(?:\\.\\d)*", "libvlccore\\.so(?:\\.\\d)*" };
+  private static final String[] FILENAME_PATTERNS = new String[] { "libvlc\\.so(?:\\.\\d+)*", "libvlccore\\.so(?:\\.\\d+)*" };
+  private static final List<Path> PLUGIN_DIRECTORIES = List.of(Path.of("plugins"), Path.of("vlc", "plugins"));
 
-  private static final String[] PLUGIN_PATH_FORMATS = new String[] { "%s/plugins", "%s/vlc/plugins" };
+  private final Os operatingSystem;
 
   /**
-   * Constructs a new LinuxNativeDiscoveryStrategy.
+   * Creates a strategy that searches vlcj's directories and publishes the plugin path with {@code setenv}.
+   *
+   * @since 1.0.0
    */
   public LinuxNativeDiscoveryStrategy() {
-    super(FILENAME_PATTERNS, PLUGIN_PATH_FORMATS);
+    final EnvironmentSetter posixSetter = createNativeSetter();
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, posixSetter);
+    this.operatingSystem = OsUtils.getOs();
   }
 
+  LinuxNativeDiscoveryStrategy(
+    final List<SearchProvider> searchProviders,
+    final EnvironmentSetter environmentSetter,
+    final Os operatingSystem
+  ) {
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, searchProviders, environmentSetter);
+    this.operatingSystem = operatingSystem;
+  }
+
+  static EnvironmentSetter createNativeSetter() {
+    final EnvironmentVariables variables = EnvironmentVariables.create();
+    return variables::setPosixVariable;
+  }
+
+  /**
+   * Returns whether the running operating system is Linux or another Unix system other than macOS.
+   *
+   * @return true on Linux and other Unix systems
+   * @since 1.0.0
+   */
   @Override
   public boolean supported() {
-    return RuntimeUtil.isNix();
-  }
-
-  @Override
-  protected boolean setPluginPath(final String pluginPath) {
-    return LibC.INSTANCE.setenv(PLUGIN_ENV_NAME, pluginPath, 1) == 0;
+    return this.operatingSystem != Os.WINDOWS && this.operatingSystem != Os.MAC;
   }
 }

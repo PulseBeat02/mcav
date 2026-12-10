@@ -17,103 +17,120 @@
  */
 package me.brandonli.mcav.bukkit.resourcepack.provider.http;
 
+import com.google.common.annotations.VisibleForTesting;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.EventLoopGroup;
-import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.IoHandlerFactory;
+import io.netty.channel.MultiThreadIoEventLoopGroup;
+import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
+import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.Future;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.file.Path;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import me.brandonli.mcav.utils.ExecutorUtils;
-import org.jetbrains.annotations.NotNull;
+import java.util.concurrent.TimeUnit;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 final class FileHttpServer {
 
+  private static final int ACCEPTOR_THREADS = 1;
+  private static final int WORKER_THREADS = 2;
+
+  private static final String THREAD_NAME = "mcav-pack-http";
+
+  private static final long QUIET_PERIOD_SECONDS = 0;
+  private static final long SHUTDOWN_TIMEOUT_SECONDS = 5;
+
   private final int port;
   private final Path filePath;
-  private final ExecutorService service;
 
-  private EventLoopGroup bossGroup;
-  private EventLoopGroup workerGroup;
+  private @Nullable EventLoopGroup acceptorGroup;
+  private @Nullable EventLoopGroup workerGroup;
+  private @Nullable Channel serverChannel;
 
   FileHttpServer(final int port, final Path filePath) {
     this.port = port;
     this.filePath = filePath;
-    this.service = Executors.newSingleThreadExecutor();
   }
 
-  void start() {
-    final CountDownLatch latch = new CountDownLatch(1);
-    CompletableFuture.runAsync(() -> this.start0(latch), this.service);
-    try {
-      latch.await();
-    } catch (final InterruptedException e) {
-      final Thread current = Thread.currentThread();
-      current.interrupt();
-      throw new HttpServerException(e.getMessage(), e);
+  synchronized void start() {
+    if (this.serverChannel != null) {
+      return;
+    }
+
+    final DefaultThreadFactory threadFactory = new DefaultThreadFactory(THREAD_NAME, true);
+    final IoHandlerFactory ioHandlerFactory = NioIoHandler.newFactory();
+    final EventLoopGroup acceptors = new MultiThreadIoEventLoopGroup(ACCEPTOR_THREADS, threadFactory, ioHandlerFactory);
+    final EventLoopGroup workers = new MultiThreadIoEventLoopGroup(WORKER_THREADS, threadFactory, ioHandlerFactory);
+
+    final ChannelFuture bindFuture = this.bind(acceptors, workers);
+
+    final boolean bound = bindFuture.isSuccess();
+    if (!bound) {
+      this.terminate(acceptors);
+      this.terminate(workers);
+
+      final Throwable cause = bindFuture.cause();
+      final String message = "Port %s could not be bound for the resource pack server!".formatted(this.port);
+      throw new HttpServerException(message, cause);
+    }
+
+    this.acceptorGroup = acceptors;
+    this.workerGroup = workers;
+    this.serverChannel = bindFuture.channel();
+  }
+
+  synchronized void stop() {
+    final Channel channel = this.serverChannel;
+    if (channel != null) {
+      final ChannelFuture closeFuture = channel.close();
+      closeFuture.awaitUninterruptibly();
+      this.serverChannel = null;
+    }
+
+    final EventLoopGroup acceptors = this.acceptorGroup;
+    if (acceptors != null) {
+      this.terminate(acceptors);
+      this.acceptorGroup = null;
+    }
+
+    final EventLoopGroup workers = this.workerGroup;
+    if (workers != null) {
+      this.terminate(workers);
+      this.workerGroup = null;
     }
   }
 
-  private void start0(final CountDownLatch latch) {
-    try {
-      final ServerBootstrap b = this.initializeServerBootstrap();
-      final ChannelFuture before = this.addServerListener(b, latch);
-      final ChannelFuture f = before.sync();
-      final Channel channel = f.channel();
-      final ChannelFuture closeFuture = channel.closeFuture();
-      closeFuture.sync();
-    } catch (final InterruptedException e) {
-      final Thread current = Thread.currentThread();
-      current.interrupt();
-      throw new HttpServerException(e.getMessage(), e);
-    } finally {
-      this.stop();
+  private ChannelFuture bind(final EventLoopGroup acceptors, final EventLoopGroup workers) {
+    final FileHttpChannelInitializer initializer = new FileHttpChannelInitializer(this.filePath);
+    final ServerBootstrap bootstrap = new ServerBootstrap();
+    bootstrap.group(acceptors, workers);
+    bootstrap.channel(NioServerSocketChannel.class);
+    bootstrap.childHandler(initializer);
+    final ChannelFuture bindFuture = bootstrap.bind(this.port);
+    bindFuture.awaitUninterruptibly();
+    return bindFuture;
+  }
+
+  // waits, so the port can be bound again at once
+  private void terminate(final EventLoopGroup group) {
+    final Future<?> termination = group.shutdownGracefully(QUIET_PERIOD_SECONDS, SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    termination.awaitUninterruptibly();
+  }
+
+  @VisibleForTesting
+  synchronized int getLocalPort() {
+    final Channel channel = this.serverChannel;
+    if (channel == null) {
+      final String message = "The resource pack server is not running!";
+      throw new IllegalStateException(message);
     }
-  }
 
-  private @NotNull ChannelFuture addServerListener(final ServerBootstrap b, final CountDownLatch latch) {
-    final ChannelFuture before = b.bind(this.port);
-    final ChannelFutureListener listener = getChannelFutureListener(latch);
-    before.addListener(listener);
-    return before;
-  }
-
-  private @NotNull ServerBootstrap initializeServerBootstrap() {
-    final FileHttpChannelInitializer initializer = new FileHttpChannelInitializer(this);
-    final ServerBootstrap b = new ServerBootstrap();
-    this.bossGroup = new NioEventLoopGroup();
-    this.workerGroup = new NioEventLoopGroup();
-    b.group(this.bossGroup, this.workerGroup).channel(NioServerSocketChannel.class).childHandler(initializer);
-    return b;
-  }
-
-  private static @NotNull ChannelFutureListener getChannelFutureListener(final CountDownLatch latch) {
-    return future -> {
-      if (future.isSuccess()) {
-        latch.countDown();
-      } else {
-        final Throwable cause = future.cause();
-        throw new HttpServerException(cause.getMessage(), cause);
-      }
-    };
-  }
-
-  void stop() {
-    if (this.bossGroup != null) {
-      this.bossGroup.shutdownGracefully();
-    }
-    if (this.workerGroup != null) {
-      this.workerGroup.shutdownGracefully();
-    }
-    ExecutorUtils.shutdownExecutorGracefully(this.service);
-  }
-
-  Path getFilePath() {
-    return this.filePath;
+    final SocketAddress address = channel.localAddress();
+    final InetSocketAddress socketAddress = (InetSocketAddress) address;
+    return socketAddress.getPort();
   }
 }

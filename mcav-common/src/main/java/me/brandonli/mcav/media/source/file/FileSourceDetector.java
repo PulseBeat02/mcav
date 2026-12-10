@@ -17,41 +17,66 @@
  */
 package me.brandonli.mcav.media.source.file;
 
+import com.google.common.base.Preconditions;
 import java.nio.file.Path;
 import me.brandonli.mcav.media.source.SourceDetector;
 import me.brandonli.mcav.utils.SourceUtils;
 
 /**
- * A source detector for file sources.
+ * Detects paths of existing regular files. Existence does not establish that a player can decode them.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class FileSourceDetector implements SourceDetector<FileSource> {
+public final class FileSourceDetector implements SourceDetector<FileSource> {
+
+  private static final String RESOURCE_NULL_MESSAGE = "Resource must not be null!";
 
   /**
-   * Constructs a new {@link FileSourceDetector}.
+   * Creates a detector.
+   *
+   * @since 1.0.0
    */
-  public FileSourceDetector() {
-    // no-op
+  public FileSourceDetector() {}
+
+  /**
+   * Returns whether the string is the path of an existing regular file.
+   *
+   * @param resource the string entered by a user
+   * @return true if {@link #createSource(String)} can create a source from it
+   * @throws NullPointerException if {@code resource} is null
+   * @since 1.0.0
+   */
+  @Override
+  public boolean isDetectedSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
+
+    return SourceUtils.isPath(resource);
   }
 
   /**
-   * {@inheritDoc}
+   * Creates a file source for the path the string holds.
+   *
+   * @param resource the string entered by a user
+   * @return the source
+   * @throws java.nio.file.InvalidPathException if the string is not a valid path on this file system
+   * @throws NullPointerException               if {@code resource} is null
+   * @since 1.0.0
    */
   @Override
-  public boolean isDetectedSource(final String raw) {
-    return SourceUtils.isPath(raw);
-  }
+  public FileSource createSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
 
-  /**
-   * {@inheritDoc}
-   */
-  @Override
-  public FileSource createSource(final String raw) {
-    final Path path = Path.of(raw);
+    final Path path = Path.of(resource);
     return FileSource.path(path);
   }
 
   /**
-   * {@inheritDoc}
+   * Returns {@link SourceDetector#HIGH_PRIORITY}, so the path of an existing regular file wins over a URI reading of the same string.
+   *
+   * @return the priority, higher wins
+   * @since 1.0.0
    */
   @Override
   public int getPriority() {

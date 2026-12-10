@@ -17,32 +17,42 @@
  */
 package me.brandonli.mcav.capability.installer.vlc.installation;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import me.brandonli.mcav.capability.installer.InstallationException;
+import me.brandonli.mcav.utils.FileOperationException;
 
 /**
- * Represents a strategy for installing and setting up VLC media player binaries. Each strategy has its own unique
- * implementation per platform to properly load all binaries and libraries in place.
+ * Extracts a downloaded VLC archive into a usable installation. Every operating system ships VLC in a different
+ * archive format, so each has its own strategy.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
  *
  * @see LinuxInstallationStrategy
- * @see WinInstallationStrategy
- * @see OSXInstallationStrategy
+ * @see WindowsInstallationStrategy
+ * @see OsxInstallationStrategy
+ * @since 1.0.0
  */
 public interface InstallationStrategy {
   /**
-   * Attempts to locate any pre-existing VLC binaries. This will check the directory to see if the binaries have been
-   * installed.
+   * Looks for an installation created by a previous run.
    *
-   * @return an Optional containing the path to the installed VLC binaries if found, otherwise empty
+   * @return the directory that contains the VLC libraries, or empty if VLC has not been installed
+   * @throws InstallationException if the installation directory cannot be searched
+   * @since 1.0.0
    */
   Optional<Path> getInstalledPath();
 
   /**
-   * Attempts to download and install VLC binaries for the current platform. This method will also set up any paths.
+   * Extracts the downloaded archive into the installation directory and deletes the archive.
    *
-   * @return the path to the installed VLC binaries
-   * @throws IOException if an error occurs during the installation process
+   * @param archive the downloaded archive
+   * @return the directory that contains the VLC libraries
+   * @throws InstallationException  if extraction or installation verification fails
+   * @throws FileOperationException if an earlier installation, the archive or a temporary file cannot be moved or
+   *                                deleted
+   * @throws NullPointerException   if {@code archive} is null
+   * @since 1.0.0
    */
-  Path execute() throws IOException;
+  Path execute(final Path archive);
 }

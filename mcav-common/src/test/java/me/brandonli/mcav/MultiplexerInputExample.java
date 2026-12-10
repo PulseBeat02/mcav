@@ -17,13 +17,13 @@
  */
 package me.brandonli.mcav;
 
-import java.awt.*;
-import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.net.URI;
-import javax.swing.*;
-import javax.swing.border.LineBorder;
-import me.brandonli.mcav.json.ytdlp.YTDLPParser;
-import me.brandonli.mcav.json.ytdlp.format.URLParseDump;
+import java.util.concurrent.CompletableFuture;
+import me.brandonli.mcav.capability.Capability;
+import me.brandonli.mcav.json.ytdlp.YtdlpParser;
+import me.brandonli.mcav.json.ytdlp.format.Format;
+import me.brandonli.mcav.json.ytdlp.format.UrlParseDump;
 import me.brandonli.mcav.json.ytdlp.strategy.FormatStrategy;
 import me.brandonli.mcav.json.ytdlp.strategy.StrategySelector;
 import me.brandonli.mcav.media.player.attachable.AudioAttachableCallback;
@@ -31,79 +31,83 @@ import me.brandonli.mcav.media.player.attachable.DimensionAttachableCallback;
 import me.brandonli.mcav.media.player.attachable.VideoAttachableCallback;
 import me.brandonli.mcav.media.player.multimedia.VideoPlayer;
 import me.brandonli.mcav.media.player.multimedia.VideoPlayerMultiplexer;
-import me.brandonli.mcav.media.player.pipeline.builder.PipelineBuilder;
 import me.brandonli.mcav.media.player.pipeline.filter.audio.DirectAudioOutput;
+import me.brandonli.mcav.media.player.pipeline.filter.video.VideoFilter;
 import me.brandonli.mcav.media.player.pipeline.step.AudioPipelineStep;
 import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.media.source.uri.UriSource;
+import me.brandonli.mcav.utils.immutable.Dimension;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-@SuppressWarnings("all")
 public final class MultiplexerInputExample {
 
-  public static void main(final String[] args) throws Exception {
-    final MCAVApi api = MCAV.api();
-    api.install();
+  private static final Logger LOGGER = LoggerFactory.getLogger(MultiplexerInputExample.class);
 
-    final JFrame video = new JFrame("Video Player");
-    video.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-    video.setSize(1920, 1080);
-    video.getContentPane().setBackground(Color.GREEN);
+  private static final int WIDTH = 1280;
+  private static final int HEIGHT = 720;
 
-    final JLabel videoLabel = new JLabel();
-    videoLabel.setPreferredSize(new Dimension(1800, 1000));
-    videoLabel.setHorizontalAlignment(JLabel.CENTER);
-    videoLabel.setVerticalAlignment(JLabel.CENTER);
-    videoLabel.setBorder(new LineBorder(Color.BLACK, 3));
+  private MultiplexerInputExample() {
+    final String message = "Utility class cannot be instantiated!";
+    throw new UnsupportedOperationException(message);
+  }
 
-    video.setLayout(new BorderLayout());
-    video.add(videoLabel, BorderLayout.CENTER);
-    video.setVisible(true);
+  static void main() throws IOException, InterruptedException {
+    try (final ExampleResources resources = new ExampleResources()) {
+      final MCAVApi api = MCAV.api();
+      resources.add(api::release);
+      api.install();
 
-    final UriSource source = UriSource.uri(URI.create("https://www.youtube.com/watch?v=47dtFZ8CFo8"));
-    final YTDLPParser parser = YTDLPParser.simple();
-    final URLParseDump dump = parser.parse(source);
-    final StrategySelector selector = StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
-    final UriSource videoFormat = selector.getVideoSource(dump).toUriSource();
-    final UriSource audioFormat = selector.getAudioSource(dump).toUriSource();
+      final CompletableFuture<Boolean> ready = api.whenCapabilityReady(Capability.YT_DLP);
+      final boolean available = ready.join();
+      if (!available) {
+        final String message = "yt-dlp is unavailable!";
+        throw new IllegalStateException(message);
+      }
 
-    BufferedImage bufferedImage;
-    ImageIcon icon;
-    final DirectAudioOutput output = new DirectAudioOutput();
-    output.start();
+      final URI uri = URI.create("https://www.youtube.com/watch?v=47dtFZ8CFo8");
+      final UriSource page = UriSource.uri(uri);
+      final YtdlpParser parser = YtdlpParser.simple();
+      final UrlParseDump dump = parser.parse(page);
+      final StrategySelector selector = StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
+      final Format videoFormat = selector.getVideoSource(dump);
+      final Format audioFormat = selector.getAudioSource(dump);
+      final UriSource videoSource = videoFormat.toUriSource();
+      final UriSource audioSource = audioFormat.toUriSource();
 
-    final AudioPipelineStep audioPipelineStep = AudioPipelineStep.of(output);
-    final VideoPipelineStep videoPipelineStep = PipelineBuilder.video()
-      .then((samples, metadata) -> {
-        videoLabel.setIcon(new ImageIcon(samples.toBufferedImage()));
-        return true;
-      })
-      .build();
+      final SwingVideoWindow window = SwingVideoWindow.open("YouTube", WIDTH, HEIGHT);
+      resources.add(window::close);
 
-    final VideoPlayerMultiplexer multiplexer = VideoPlayer.ffmpeg();
-    multiplexer.setExceptionHandler((context, throwable) -> {
-      System.err.println("Error occurred while processing media: " + context);
-      throwable.printStackTrace();
-    });
+      final DirectAudioOutput speakers = new DirectAudioOutput();
+      resources.add(speakers::release);
+      speakers.start();
 
-    final VideoAttachableCallback videoCallback = multiplexer.getVideoAttachableCallback();
-    videoCallback.attach(videoPipelineStep);
+      final AudioPipelineStep audioPipeline = AudioPipelineStep.of(speakers);
+      final VideoFilter display = window.asFilter();
+      final VideoPipelineStep videoPipeline = VideoPipelineStep.of(display);
 
-    final AudioAttachableCallback audioCallback = multiplexer.getAudioAttachableCallback();
-    audioCallback.attach(audioPipelineStep);
+      final VideoPlayerMultiplexer player = VideoPlayer.ffmpeg();
+      resources.add(player::release);
+      player.setExceptionHandler((context, failure) -> LOGGER.error("Playback in {} failed.", context, failure));
 
-    final DimensionAttachableCallback dimensionCallback = multiplexer.getDimensionAttachableCallback();
-    final me.brandonli.mcav.utils.immutable.Dimension dimension = new me.brandonli.mcav.utils.immutable.Dimension(1800, 1000);
-    dimensionCallback.attach(dimension);
+      final VideoAttachableCallback videoCallback = player.getVideoAttachableCallback();
+      videoCallback.attach(videoPipeline);
 
-    multiplexer.start(videoFormat, audioFormat);
+      final AudioAttachableCallback audioCallback = player.getAudioAttachableCallback();
+      audioCallback.attach(audioPipeline);
 
-    Runtime.getRuntime()
-      .addShutdownHook(
-        new Thread(() -> {
-          output.release();
-          multiplexer.release();
-          api.release();
-        })
-      );
+      final DimensionAttachableCallback dimensionCallback = player.getDimensionAttachableCallback();
+      final Dimension dimension = new Dimension(WIDTH, HEIGHT);
+      dimensionCallback.attach(dimension);
+
+      final boolean started = player.start(videoSource, audioSource);
+
+      if (!started) {
+        final String message = "Playback could not start!";
+        throw new IllegalStateException(message);
+      }
+
+      window.awaitClosed();
+    }
   }
 }

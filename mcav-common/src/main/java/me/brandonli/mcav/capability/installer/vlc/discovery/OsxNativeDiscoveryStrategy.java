@@ -36,53 +36,110 @@ package me.brandonli.mcav.capability.installer.vlc.discovery;
  * Copyright 2009-2025 Caprica Software Limited.
  */
 
+import com.google.common.base.Preconditions;
 import com.sun.jna.NativeLibrary;
-import uk.co.caprica.vlcj.binding.lib.LibC;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Consumer;
+import me.brandonli.mcav.utils.os.Os;
+import me.brandonli.mcav.utils.os.OsUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import uk.co.caprica.vlcj.binding.support.runtime.RuntimeUtil;
 
 /**
- * Default implementation of a native discovery strategy that searches directories on the OSX operating system.
+ * Finds {@code libvlc.dylib} and {@code libvlccore.dylib} in the well-known directories of macOS, including
+ * {@code /Applications/VLC.app}.
+ *
+ * <p>On recent macOS versions {@code libvlc} fails to load unless {@code libvlccore} was loaded first, so the core
+ * library is loaded from the found directory before vlcj loads {@code libvlc}.
+ *
+ * <p>Instances hold no mutable state, but discovery sets environment variables of the process, so run one discovery at
+ * a time.
+ *
+ * @since 1.0.0
  */
-public class OsxNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
+public final class OsxNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(OsxNativeDiscoveryStrategy.class);
 
   private static final String[] FILENAME_PATTERNS = new String[] { "libvlc\\.dylib", "libvlccore\\.dylib" };
+  private static final List<Path> PLUGIN_DIRECTORIES = List.of(Path.of("..", "plugins"));
+
+  private final Consumer<String> corePreloader;
+  private final Os operatingSystem;
 
   /**
-   * Format string to prepare the plugin path environment variable value.
-   */
-  private static final String[] PLUGIN_PATH_FORMATS = new String[] { "%s/../plugins" };
-
-  /**
-   * Constructs a new discovery strategy for the OSX operating system.
+   * Creates a strategy that searches vlcj's directories, publishes the plugin path with {@code setenv}, and
+   * preloads the core library through JNA.
+   *
+   * @since 1.0.0
    */
   public OsxNativeDiscoveryStrategy() {
-    super(FILENAME_PATTERNS, PLUGIN_PATH_FORMATS);
+    final EnvironmentSetter posixSetter = LinuxNativeDiscoveryStrategy.createNativeSetter();
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, posixSetter);
+    this.corePreloader = OsxNativeDiscoveryStrategy::preloadCoreLibrary;
+    this.operatingSystem = OsUtils.getOs();
   }
 
-  @Override
-  public boolean supported() {
-    return RuntimeUtil.isMac();
-  }
+  OsxNativeDiscoveryStrategy(
+    final List<SearchProvider> searchProviders,
+    final EnvironmentSetter environmentSetter,
+    final Consumer<String> corePreloader,
+    final Os operatingSystem
+  ) {
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, searchProviders, environmentSetter);
+    Preconditions.checkNotNull(corePreloader, "Core preloader must not be null!");
 
-  @Override
-  public boolean onFound(final String path) {
-    this.forceLoadLibVlcCore(path);
-    return true;
+    this.corePreloader = corePreloader;
+    this.operatingSystem = operatingSystem;
   }
 
   /**
-   * On later versions of OSX, it is necessary to force-load libvlccore before libvlc, otherwise libvlc will fail to
-   * load.
+   * Returns whether the running operating system is macOS.
    *
-   * @param path the path
+   * @return true on macOS
+   * @since 1.0.0
    */
-  private void forceLoadLibVlcCore(final String path) {
-    NativeLibrary.addSearchPath(RuntimeUtil.getLibVlcCoreLibraryName(), path);
-    NativeLibrary.getInstance(RuntimeUtil.getLibVlcCoreLibraryName());
+  @Override
+  public boolean supported() {
+    return this.operatingSystem == Os.MAC;
   }
 
+  /**
+   * Loads the core library from the found directory, so {@code libvlc} can link against it. vlcj does not catch
+   * errors thrown here, so a core library that cannot be linked, such as an Intel build of VLC on Apple silicon, is
+   * reported by returning {@code false} instead.
+   *
+   * @param path the directory that contains the libraries
+   * @return {@code true} to let vlcj add the directory to the JNA search path, {@code false} if the core library
+   * cannot be loaded from it
+   * @throws NullPointerException if {@code path} is null
+   * @since 1.0.0
+   */
   @Override
-  protected boolean setPluginPath(final String pluginPath) {
-    return LibC.INSTANCE.setenv(PLUGIN_ENV_NAME, pluginPath, 1) == 0;
+  public boolean onFound(final String path) {
+    Preconditions.checkNotNull(path, "Path must not be null!");
+
+    try {
+      this.corePreloader.accept(path);
+
+      return true;
+    } catch (final UnsatisfiedLinkError exception) {
+      final String reason = exception.getMessage();
+      LOGGER.warn(
+        "The VLC core library in {} failed with \"{}\" while loading, for example because it was built for another processor.",
+        path,
+        reason
+      );
+
+      return false;
+    }
+  }
+
+  static void preloadCoreLibrary(final String path) {
+    final String coreLibraryName = RuntimeUtil.getLibVlcCoreLibraryName();
+    NativeLibrary.addSearchPath(coreLibraryName, path);
+    NativeLibrary.getInstance(coreLibraryName);
   }
 }

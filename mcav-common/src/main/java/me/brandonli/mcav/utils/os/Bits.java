@@ -18,16 +18,24 @@
 package me.brandonli.mcav.utils.os;
 
 /**
- * Represents if the current CPU architecture is 32-bit or 64-bit.
+ * The word size of the Java runtime, which decides whether 32-bit or 64-bit binaries are needed.
+ *
+ * <p>This enum is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public enum Bits {
   /**
-   * 32-bit CPU architecture.
+   * A 32-bit runtime.
+   *
+   * @since 1.0.0
    */
   BITS_32,
 
   /**
-   * 64-bit CPU architecture.
+   * A 64-bit runtime.
+   *
+   * @since 1.0.0
    */
   BITS_64,
 }

@@ -22,20 +22,50 @@ import java.net.URI;
 import me.brandonli.mcav.media.source.DynamicSource;
 
 /**
- * Represents a type of {@link DynamicSource} that is associated with a specific URI.
+ * Media behind a URI, such as an HTTP stream, an RTSP camera, or a web page that has to be resolved with yt-dlp
+ * first.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface UriSource extends DynamicSource {
   /**
-   * Retrieves the URI associated with this source.
+   * Creates a source for a URI.
    *
-   * @return the {@link URI} representing the location of the resource.
+   * @param uri the URI
+   * @return the source
+   * @throws NullPointerException if {@code uri} is null
+   * @since 1.0.0
+   */
+  static UriSource uri(final URI uri) {
+    Preconditions.checkNotNull(uri, "URI must not be null!");
+
+    return new DefaultUriSource(uri);
+  }
+
+  /**
+   * Returns the URI.
+   *
+   * @return the URI
+   * @since 1.0.0
    */
   URI getUri();
 
   /**
-   * Retrieves the default name associated with this source.
+   * Returns whether the URI points directly at a media file, judging by its file extension, rather than at a web
+   * page that has to be resolved first.
    *
-   * @return the default name of the source as a {@code String}, which is "uri".
+   * @return true if the URI looks like a direct media link
+   * @since 1.0.0
+   */
+  boolean isDirect();
+
+  /**
+   * Returns {@code uri}, the name that log messages give URI sources.
+   *
+   * @return the type name
+   * @since 1.0.0
    */
   @Override
   default String getName() {
@@ -43,31 +73,14 @@ public interface UriSource extends DynamicSource {
   }
 
   /**
-   * Retrieves the resource associated with this URI source as a string.
-   * The resource is derived from the URI represented by this source.
+   * Returns the URI of this source as a string.
    *
-   * @return the resource as a string, which is the string representation of the associated URI.
+   * @return the resource string
+   * @since 1.0.0
    */
   @Override
   default String getResource() {
-    return this.getUri().toString();
-  }
-
-  /**
-   * Indicates whether this source is a direct source to a file.
-   * @return {@code false} by default, indicating that this source is not a direct file source.
-   */
-  boolean isDirect();
-
-  /**
-   * Creates a new {@link UriSource} instance for the specified URI.
-   *
-   * @param uri the {@link URI} representing the resource location. Must not be null.
-   * @return a new {@link UriSource} instance associated with the specified URI.
-   * @throws NullPointerException if the specified URI is null.
-   */
-  static UriSource uri(final URI uri) {
-    Preconditions.checkNotNull(uri);
-    return new UriSourceImpl(uri);
+    final URI uri = this.getUri();
+    return uri.toString();
   }
 }

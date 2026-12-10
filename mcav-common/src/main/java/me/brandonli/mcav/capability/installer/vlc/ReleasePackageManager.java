@@ -17,121 +17,42 @@
  */
 package me.brandonli.mcav.capability.installer.vlc;
 
-import static java.util.Objects.requireNonNull;
-
-import com.google.common.collect.ObjectArrays;
-import com.google.gson.*;
-import com.google.gson.reflect.TypeToken;
-import java.io.IOException;
-import java.io.Reader;
-import java.lang.reflect.Type;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import com.google.common.base.Preconditions;
 import me.brandonli.mcav.capability.installer.Download;
-import me.brandonli.mcav.utils.IOUtils;
-import me.brandonli.mcav.utils.UncheckedIOException;
-import me.brandonli.mcav.utils.os.Arch;
-import me.brandonli.mcav.utils.os.Bits;
-import me.brandonli.mcav.utils.os.OS;
-import me.brandonli.mcav.utils.os.Platform;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.utils.IoUtils;
 
 /**
- * ReleasePackageManager is responsible for managing the release packages of VLC.
+ * Resolves the VLC downloads for every platform: the releases listed in the {@code mcav/common/installers/vlc.json} resource, each
+ * with the SHA-256 hash its download is checked against before anything of it runs.
+ *
+ * <p>Windows and macOS get VLC from videolan.org. VideoLAN publishes no Linux build, so x86-64 Linux gets the AppImage
+ * built from Arch Linux's VLC package (<a href="https://github.com/ivan-hc/VLC-appimage">ivan-hc/VLC-appimage</a>),
+ * pinned to one dated release whose hash was checked when it was pinned. The AppImage is run to extract it, so only that
+ * reviewed build runs, never whatever the weekly tag of a third party's account points to later; a newer build needs a
+ * new pin. 32-bit x86 Linux gets none: Java 25, which MCAV needs, has no port for it.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class ReleasePackageManager {
 
-  private static final String RELEASE_X86_64_URL =
-    "https://api.github.com/repos/ivan-hc/VLC-appimage/releases/tags/continuous-with-plugins";
-  private static final String RELEASE_X86_32_URL =
-    "https://api.github.com/repos/ivan-hc/32-bit-AppImage-packages-database/releases/tags/vlc";
-
-  /**
-   * Initializes the ReleasePackageManager.
-   */
-  public static void init() {
-    // init
-  }
-
   private ReleasePackageManager() {
-    throw new UnsupportedOperationException("Utility class cannot be instantiated");
+    final String message = "Utility class cannot be instantiated!";
+    throw new UnsupportedOperationException(message);
   }
 
   /**
-   * Reads VLC downloads from a JSON resource.
+   * Reads the VLC downloads from a JSON resource, without asking the network.
    *
-   * @param resourcePath the path to the JSON resource
-   * @return an array of Download objects
+   * @param resourcePath the full path from the classpath root, such as {@code mcav/common/installers/vlc.json}
+   * @return the downloads for every supported platform
+   * @throws NullPointerException if {@code resourcePath} is null
+   * @since 1.0.0
    */
-  public static Download[] readVLCDownloadsFromJsonResource(final String resourcePath) {
-    final String installerJson = String.format("installers/%s", resourcePath);
-    try (final Reader reader = IOUtils.getResourceAsStreamReader(installerJson)) {
-      final Gson gson = new Gson();
-      final Type downloadArrayType = new TypeToken<Download[]>() {}.getType();
-      final Download[] downloads = requireNonNull(gson.fromJson(reader, downloadArrayType));
-      final Download[] add = getDownloads();
-      return ObjectArrays.concat(downloads, add, Download.class);
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e.getMessage(), e);
-    }
-  }
+  public static Download[] readVlcDownloadsFromJsonResource(final String resourcePath) {
+    Preconditions.checkNotNull(resourcePath, "Resource path must not be null!");
 
-  private static Download[] getDownloads() {
-    final String releasePackage = download(true);
-    final String other = download(false);
-    if (releasePackage == null || other == null) {
-      return new Download[0];
-    }
-    final Download linux64 = new Download(Platform.ofPlatform(OS.LINUX, Arch.X86, Bits.BITS_64), releasePackage, null);
-    final Download linux32 = new Download(Platform.ofPlatform(OS.LINUX, Arch.X86, Bits.BITS_32), other, null);
-    return new Download[] { linux64, linux32 };
-  }
-
-  private static @Nullable String download(final boolean continuous) {
-    final JsonArray assets = getJsonAssets(continuous);
-    if (assets == null) {
-      return null;
-    }
-
-    String downloadUrl = "";
-    final int size = assets.size();
-    for (int i = 0; i < size; i++) {
-      final JsonElement element = assets.get(i);
-      final JsonObject asset = element.getAsJsonObject();
-      final JsonElement name = asset.get("name");
-      final String assetName = name.getAsString();
-      if (assetName.endsWith(".AppImage")) {
-        downloadUrl = asset.get("browser_download_url").getAsString();
-        break;
-      }
-    }
-
-    if (downloadUrl.isEmpty()) {
-      return null;
-    }
-
-    return downloadUrl;
-  }
-
-  private static JsonArray getJsonAssets(final boolean continuous) {
-    try (final HttpClient client = HttpClient.newHttpClient()) {
-      final String apiUrl = continuous ? RELEASE_X86_64_URL : RELEASE_X86_32_URL;
-      final URI uri = URI.create(apiUrl);
-      final HttpRequest request = HttpRequest.newBuilder().uri(uri).GET().build();
-      final HttpResponse.BodyHandler<String> bodyHandler = HttpResponse.BodyHandlers.ofString();
-      final HttpResponse<String> response = client.send(request, bodyHandler);
-      final String responseBody = response.body();
-      final JsonElement parsed = JsonParser.parseString(responseBody);
-      final JsonObject releaseJson = parsed.getAsJsonObject();
-      return releaseJson.getAsJsonArray("assets");
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e.getMessage(), e);
-    } catch (final InterruptedException e) {
-      final Thread current = Thread.currentThread();
-      current.interrupt();
-      throw new UncheckedIOException(e.getMessage(), e);
-    }
+    return IoUtils.readDownloadsFromJsonResource(resourcePath);
   }
 }

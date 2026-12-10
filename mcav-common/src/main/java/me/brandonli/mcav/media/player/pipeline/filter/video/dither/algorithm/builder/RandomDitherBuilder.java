@@ -18,33 +18,44 @@
 package me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.builder;
 
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.random.RandomDither;
+import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.DitherPalette;
 
 /**
- * Builder interface for creating instances of {@link RandomDither}.
+ * Builds random dithering algorithms.
  *
- * @param <T> the type parameter representing an implementation of RandomDither to be built.
- * @param <B> the type parameter representing the concrete builder implementation extending RandomDitherBuilder.
+ * <p>Builders are not thread-safe; use one per thread.
+ *
+ * @since 1.0.0
  */
-public interface RandomDitherBuilder<T extends RandomDither, B extends RandomDitherBuilder<T, B>> extends DitherAlgorithmBuilder<T, B> {
+public interface RandomDitherBuilder extends DitherAlgorithmBuilder {
   /**
-   * Configures the builder with a specific weight for the randomness factor
-   * in the dithering process and returns the builder instance for method-chaining purposes.
+   * Creates a random noise algorithm from the weight and palette set on this builder.
    *
-   * @param weight the degree of randomness to be applied in the dithering algorithm. A higher value
-   *               represents a greater degree of randomness, influencing the output of the dithering process.
-   * @return the builder instance after the randomness weight has been set.
+   * @return the algorithm
+   * @since 1.0.0
    */
-  @SuppressWarnings("unchecked")
-  default B withWeight(final int weight) {
-    this.setWeight(weight);
-    return (B) this;
-  }
+  @Override
+  RandomDither build();
 
   /**
-   * Sets the weight parameter used to configure the degree of randomness in the dithering algorithm.
+   * Sets the palette the random noise algorithm reduces images to. Defaults to the Minecraft map palette.
    *
-   * @param weight the degree of randomness to be applied in the dithering process.
-   *               Higher values generally result in a more pronounced randomization effect.
+   * @param palette the palette
+   * @return this builder
+   * @throws NullPointerException if {@code palette} is null
+   * @since 1.0.0
    */
-  void setWeight(int weight);
+  @Override
+  RandomDitherBuilder palette(final DitherPalette palette);
+
+  /**
+   * Sets the largest noise value added to or subtracted from a channel. Defaults to
+   * {@link RandomDither#NORMAL_WEIGHT}.
+   *
+   * @param weight the weight from 0 to 255
+   * @return this builder
+   * @throws IllegalArgumentException if the weight is outside 0 through 255
+   * @since 1.0.0
+   */
+  RandomDitherBuilder weight(final int weight);
 }

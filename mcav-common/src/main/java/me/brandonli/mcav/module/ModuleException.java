@@ -18,30 +18,37 @@
 package me.brandonli.mcav.module;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * An exception that is thrown when a module encounters an error.
+ * Thrown when a module cannot be created, started, or found. The failure is recoverable, for example by fixing the
+ * configuration and installing again, so this is an unchecked exception rather than an error.
+ *
+ * @since 1.0.0
  */
-public class ModuleException extends AssertionError {
+public final class ModuleException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = -2431307065385281467L;
 
   /**
-   * Constructs a new ModuleException with the specified detail message.
-   * @param message the detail message, which is saved for later retrieval by the {@link #getMessage()} method.
+   * Creates an exception with a message.
+   *
+   * @param message the detail message
+   * @since 1.0.0
    */
   public ModuleException(final String message) {
     super(message);
   }
 
   /**
-   * Constructs a new ModuleException with the specified detail message and cause.
-   * @param message the detail message, which is saved for later retrieval by the {@link #getMessage()} method.
-   * @param cause the cause of the exception, which is saved for later retrieval by the {@link #getCause()} method.
+   * Creates an exception with a message and the exception that caused it.
+   *
+   * @param message the detail message
+   * @param cause   the underlying failure
+   * @since 1.0.0
    */
-  public ModuleException(final @Nullable String message, final Throwable cause) {
+  public ModuleException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

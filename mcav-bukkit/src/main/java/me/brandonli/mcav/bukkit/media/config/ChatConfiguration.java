@@ -17,160 +17,102 @@
  */
 package me.brandonli.mcav.bukkit.media.config;
 
-import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.UUID;
+import me.brandonli.mcav.bukkit.media.image.ChatImage;
+import me.brandonli.mcav.bukkit.media.result.Characters;
+import me.brandonli.mcav.bukkit.media.result.ChatResult;
 
 /**
- * Represents a configuration for chat related prototypes.
+ * Describes an image drawn into the chat, for use with {@link ChatImage} and {@link ChatResult}.
+ *
+ * <p>Every pixel is drawn as the configured character in the color of the pixel, and every row of pixels becomes
+ * one line of chat. The default chat window shows about 20 lines of 50 full block characters, so larger images
+ * only fit when players enlarge their chat.
+ *
+ * <p>The viewers collection is not copied. It is read for every frame, so a concurrent collection can be passed
+ * to add or remove viewers while media is playing.
+ *
+ * <p>This class is immutable and thread-safe, except for the viewer collection, which it shares with the caller instead
+ * of copying.
+ *
+ * {@snippet :
+ * final int chatWidth = 16;
+ * final int chatHeight = 16;
+ * final ChatConfigurationBuilder builder = ChatConfiguration.builder();
+ * final ChatConfiguration configuration = builder
+ *   .viewers(viewers)
+ *   .character(Characters.BLACK_SQUARE)
+ *   .chatWidth(chatWidth)
+ *   .chatHeight(chatHeight)
+ *   .build();
+ * }
+ *
+ * @since 1.0.0
  */
-public class ChatConfiguration {
+public final class ChatConfiguration {
 
   private final Collection<UUID> viewers;
   private final String character;
-  private final int chatWdith;
+  private final int chatWidth;
   private final int chatHeight;
 
-  private ChatConfiguration(final Builder<?> builder) {
-    this.viewers = builder.viewers;
-    this.character = builder.character;
-    this.chatWdith = builder.chatWidth;
-    this.chatHeight = builder.chatHeight;
+  ChatConfiguration(final Collection<UUID> viewers, final String character, final int chatWidth, final int chatHeight) {
+    this.viewers = viewers;
+    this.character = character;
+    this.chatWidth = chatWidth;
+    this.chatHeight = chatHeight;
   }
 
   /**
-   * Gets the viewers of this chat configuration.
+   * Creates a new builder for a chat configuration.
    *
-   * @return the collection of UUIDs representing the viewers
+   * @return a new builder
+   * @since 1.0.0
+   */
+  public static ChatConfigurationBuilder builder() {
+    return new DefaultChatConfigurationBuilder();
+  }
+
+  /**
+   * Returns the players who see the chat image.
+   *
+   * @return the original mutable-or-immutable collection supplied to the builder, without a copy; use a
+   *         concurrent collection if another thread changes membership during rendering
+   * @since 1.0.0
    */
   public Collection<UUID> getViewers() {
     return this.viewers;
   }
 
   /**
-   * Gets the character string associated with this chat configuration.
+   * Returns the text drawn for every pixel, usually a single character such as {@code █}.
    *
-   * @return the character string, which may represent a specific
+   * @return the pixel text
+   * @see Characters
+   * @since 1.0.0
    */
   public String getCharacter() {
     return this.character;
   }
 
   /**
-   * Gets the width of the chat
+   * Returns the width of the image in characters.
    *
-   * @return the chat width
+   * @return the width in characters
+   * @since 1.0.0
    */
   public int getChatWidth() {
-    return this.chatWdith;
+    return this.chatWidth;
   }
 
   /**
-   * Gets the height of the chat
+   * Returns the height of the image in lines.
    *
-   * @return the chat height as an integer
+   * @return the height in lines
+   * @since 1.0.0
    */
   public int getChatHeight() {
     return this.chatHeight;
-  }
-
-  /**
-   * Chat configuration builder abstraction.
-   */
-  public static final class ChatResultBuilder extends Builder<ChatResultBuilder> {
-
-    ChatResultBuilder() {
-      // no-op
-    }
-
-    @Override
-    protected ChatResultBuilder self() {
-      return this;
-    }
-  }
-
-  /**
-   * Creates a new chat configuration builder.
-   *
-   * @return a new chat configuration builder
-   */
-  public static Builder<?> builder() {
-    return new ChatResultBuilder();
-  }
-
-  /**
-   * Abstract builder for chat configurations.
-   *
-   * @param <T> the type of the builder
-   */
-  public abstract static class Builder<T extends Builder<T>> {
-
-    private Collection<UUID> viewers;
-    private String character;
-    private int chatWidth;
-    private int chatHeight;
-
-    Builder() {
-      // no-op
-    }
-
-    abstract T self();
-
-    /**
-     * Sets the viewers of this chat configuration.
-     *
-     * @param viewers the viewers to set
-     * @return the builder instance for chaining
-     */
-    public T viewers(final Collection<UUID> viewers) {
-      this.viewers = viewers;
-      return this.self();
-    }
-
-    /**
-     * Sets the character string of this chat configuration.
-     *
-     * @param character the character value to be set
-     * @return the instance of the builder for method chaining
-     */
-    public T character(final String character) {
-      this.character = character;
-      return this.self();
-    }
-
-    /**
-     * Sets the chat width of this chat configuration.
-     *
-     * @param chatWidth the width of the chat
-     * @return the builder instance for method chaining
-     */
-    public T chatWidth(final int chatWidth) {
-      this.chatWidth = chatWidth;
-      return this.self();
-    }
-
-    /**
-     * Sets the chat height of this chat configuration.
-     *
-     * @param chatHeight the height of the chat
-     * @return the builder instance for method chaining
-     */
-    public T chatHeight(final int chatHeight) {
-      this.chatHeight = chatHeight;
-      return this.self();
-    }
-
-    /**
-     * Builds the chat configuration.
-     *
-     * @return a new instance of ChatConfiguration
-     */
-    public ChatConfiguration build() {
-      Preconditions.checkNotNull(this.viewers);
-      Preconditions.checkNotNull(this.character);
-      Preconditions.checkArgument(this.chatWidth > 0, "Chat width must be positive");
-      Preconditions.checkArgument(this.chatHeight > 0, "Chat height must be positive");
-      return new ChatConfiguration(this);
-    }
   }
 }

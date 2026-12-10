@@ -18,11 +18,19 @@
 package me.brandonli.mcav.media.source;
 
 /**
- * Represents a type of {@link Source} that is dynamically resolved.
+ * A source without a fixed length, such as a live stream, a capture device, or generated frames.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface DynamicSource extends Source {
   /**
-   * {@inheritDoc}
+   * Returns {@code false}, because a dynamic source is a URI, a device, an FFmpeg input or generated frames rather than a file. This does
+   * not probe its actual duration or whether the selected decoder supports seeking.
+   *
+   * @return false
+   * @since 1.0.0
    */
   @Override
   default boolean isStatic() {

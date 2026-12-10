@@ -1,45 +1,12 @@
 plugins {
-    id("maven-publish")
+    id("mcav.lwjgl")
 }
 
 dependencies {
+    api(libs.bundles.lwjgl.opengl)
 
-    // project dependencies
-    api("org.lwjgl:lwjgl:3.4.3")
-    api("org.lwjgl:lwjgl-opengl:3.4.3")
-
-    // provided
     compileOnlyApi(project(":mcav-common"))
-}
 
-tasks {
-    java {
-        withSourcesJar()
-        withJavadocJar()
-    }
-    withType<Javadoc>().configureEach {
-        options.encoding = "UTF-8"
-    }
+    testImplementation(project(":mcav-common"))
+    testImplementation(libs.lwjgl.glfw)
 }
-
-publishing {
-    repositories {
-        maven {
-            name = "brandonli"
-            url = uri("https://repo.brandonli.me/snapshots")
-            credentials(PasswordCredentials::class)
-            authentication {
-                create<BasicAuthentication>("basic")
-            }
-        }
-    }
-    publications {
-        create<MavenPublication>("maven") {
-            groupId = "me.brandonli"
-            artifactId = project.name
-            version = "${rootProject.version}"
-            from(components["java"])
-        }
-    }
-}
-

@@ -17,73 +17,198 @@
  */
 package me.brandonli.mcav.module;
 
+import com.google.common.base.Equivalence;
+import com.google.common.base.Preconditions;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import me.brandonli.mcav.utils.ThrowableUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * Loads and manages MCAV modules.
+ * Creates, starts, and stops the modules of the library.
+ *
+ * <p>Modules are created through their no-argument constructor, which may be package-private, so module classes
+ * can hide their constructor from library users. Modules are started in the order they were requested and stopped
+ * in reverse order. Loading, shutdown and the ordered snapshot query are serialized on the loader.
+ * Individual module lookup is concurrent and can observe only modules whose startup has finished; a lookup
+ * racing with shutdown can return a module that is being stopped. The caller owns the loader and must call
+ * {@link #shutdownModules()} when its modules are no longer needed.
+ *
+ * <p>This class is thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class ModuleLoader {
 
-  private final Map<Class<?>, MCAVModule> modules;
+  private static final Logger LOGGER = LoggerFactory.getLogger(ModuleLoader.class);
 
-  ModuleLoader() {
-    this.modules = new HashMap<>();
+  private static final String MODULE_CLASS_NULL_MESSAGE = "Module class must not be null!";
+
+  private final Map<Class<?>, MCAVModule> modules;
+  private final List<MCAVModule> startOrder;
+
+  /**
+   * Creates a loader without any modules. {@link me.brandonli.mcav.MCAV} creates one for you.
+   *
+   * @since 1.0.0
+   */
+  public ModuleLoader() {
+    this.modules = new ConcurrentHashMap<>();
+    this.startOrder = new ArrayList<>();
   }
 
   /**
-   * Internal implementation
-   * @param moduleClass the class of the module to retrieve
-   * @return the module instance of the specified class
-   * @param <T> the type of the module, which extends {@link MCAVModule}
+   * Creates and starts the specified modules. Every class is checked before the first module is created, so an
+   * invalid class never leaves some of the modules started. Classes whose module was started before are skipped.
+   *
+   * <p>A module that fails to start is stopped again right away, so it can release whatever it acquired before
+   * failing. If a module cannot be created or fails to start, the modules started before it stay started; stop them
+   * with {@link #shutdownModules()}.
+   *
+   * @param moduleClasses the non-null array of non-null module classes implementing {@link MCAVModule};
+   *                      each needs an accessible no-argument constructor, duplicates are skipped
+   * @throws ModuleException      if a class is not a module, cannot be created, or fails to start
+   * @throws NullPointerException if the array or a module class is null
+   * @since 1.0.0
    */
-  public <T extends MCAVModule> T getModule(final Class<T> moduleClass) {
+  public synchronized void loadModules(final Class<?>... moduleClasses) {
+    Preconditions.checkNotNull(moduleClasses, "Module classes must not be null!");
+
+    for (final Class<?> moduleClass : moduleClasses) {
+      Preconditions.checkNotNull(moduleClass, MODULE_CLASS_NULL_MESSAGE);
+      final boolean isModule = MCAVModule.class.isAssignableFrom(moduleClass);
+      if (!isModule) {
+        final String name = moduleClass.getSimpleName();
+        final String message = "Class %s does not implement MCAVModule!".formatted(name);
+        throw new ModuleException(message);
+      }
+    }
+
+    final MethodType constructorType = MethodType.methodType(void.class);
+    final MethodHandles.Lookup lookup = MethodHandles.lookup();
+    for (final Class<?> moduleClass : moduleClasses) {
+      final boolean alreadyLoaded = this.modules.containsKey(moduleClass);
+      if (alreadyLoaded) {
+        continue;
+      }
+      final MCAVModule module = this.createModule(moduleClass, lookup, constructorType);
+      this.startModule(module);
+      this.modules.put(moduleClass, module);
+      this.startOrder.add(module);
+    }
+  }
+
+  private void startModule(final MCAVModule module) {
+    final String moduleName = module.getModuleName();
+    LOGGER.info("Module {} is starting.", moduleName);
+    try {
+      module.start();
+    } catch (final ModuleException exception) {
+      this.stopAfterFailedStart(module, moduleName, exception);
+      throw exception;
+    } catch (final RuntimeException | Error exception) {
+      ThrowableUtils.throwIfFatal(exception);
+      final String reason = exception.getMessage();
+      final String message = "Module %s failed with \"%s\" while starting!".formatted(moduleName, reason);
+      final ModuleException failure = new ModuleException(message, exception);
+      this.stopAfterFailedStart(module, moduleName, failure);
+      throw failure;
+    }
+  }
+
+  private void stopAfterFailedStart(final MCAVModule module, final String moduleName, final ModuleException startFailure) {
+    try {
+      module.stop();
+    } catch (final RuntimeException | Error exception) {
+      ThrowableUtils.throwIfFatal(exception);
+      LOGGER.error("Module {} failed to stop after it failed to start.", moduleName, exception);
+
+      // addSuppressed rejects self-suppression.
+      final Equivalence<Object> identity = Equivalence.identity();
+      if (!identity.equivalent(exception, startFailure)) {
+        startFailure.addSuppressed(exception);
+      }
+    }
+  }
+
+  private MCAVModule createModule(final Class<?> moduleClass, final MethodHandles.Lookup lookup, final MethodType constructorType) {
+    try {
+      final MethodHandles.Lookup privateLookup = MethodHandles.privateLookupIn(moduleClass, lookup);
+      final MethodHandle constructor = privateLookup.findConstructor(moduleClass, constructorType);
+      final Object instance = constructor.invoke();
+      return (MCAVModule) instance;
+    } catch (final Throwable exception) {
+      ThrowableUtils.throwIfFatal(exception);
+      final String name = moduleClass.getSimpleName();
+      final String reason = exception.getMessage();
+      final String message = "Module %s failed with \"%s\" while being created!".formatted(name, reason);
+      throw new ModuleException(message, exception);
+    }
+  }
+
+  /**
+   * Stops started modules in reverse start order and clears the registry. Recoverable exceptions or errors
+   * thrown by a module's {@code stop} callback are logged so remaining modules can be stopped. Fatal VM errors
+   * propagate immediately. Calling this again after successful shutdown does nothing.
+   *
+   * @since 1.0.0
+   */
+  public synchronized void shutdownModules() {
+    final List<MCAVModule> reversed = new ArrayList<>(this.startOrder);
+    Collections.reverse(reversed);
+    for (final MCAVModule module : reversed) {
+      final String moduleName = module.getModuleName();
+      try {
+        module.stop();
+      } catch (final RuntimeException | Error exception) {
+        ThrowableUtils.throwIfFatal(exception);
+        LOGGER.error("Module {} failed to stop.", moduleName, exception);
+      }
+    }
+
+    this.startOrder.clear();
+    this.modules.clear();
+  }
+
+  /**
+   * Returns a started module.
+   *
+   * @param moduleClass  the class of the module
+   * @param <ModuleType> the type of the module
+   * @return the module
+   * @throws ModuleException      if no module of that class was started
+   * @throws NullPointerException if {@code moduleClass} is null
+   * @since 1.0.0
+   */
+  public <ModuleType extends MCAVModule> ModuleType getModule(final Class<ModuleType> moduleClass) {
+    Preconditions.checkNotNull(moduleClass, MODULE_CLASS_NULL_MESSAGE);
+
     final MCAVModule module = this.modules.get(moduleClass);
     if (module == null) {
       final String name = moduleClass.getSimpleName();
-      final String msg = "Module %s does not exist or is not loaded!".formatted(name);
-      throw new ModuleException(msg);
+      final String message = "Module %s is not installed!".formatted(name);
+      throw new ModuleException(message);
     }
+
     return moduleClass.cast(module);
   }
 
   /**
-   * Internal implementation
-   * @param plugins the classes of the plugins to load
+   * Returns every started module.
+   *
+   * @return an unmodifiable snapshot of started modules in start order; module instances are borrowed
+   *         and later shutdown may stop them
+   * @since 1.0.0
    */
-  public void loadPlugins(final Class<?>... plugins) {
-    final MethodType type = MethodType.methodType(void.class);
-    final MethodHandles.Lookup originalLookup = MethodHandles.lookup();
-    for (final Class<?> plugin : plugins) {
-      if (!MCAVModule.class.isAssignableFrom(plugin)) {
-        final String name = plugin.getSimpleName();
-        final String msg = "Plugin %s is not a valid MCAV plugin!".formatted(name);
-        throw new ModuleException(msg);
-      }
-      final MCAVModule module = this.tryPluginLoad(plugin, originalLookup, type);
-      final Class<?> moduleClass = module.getClass();
-      this.modules.put(moduleClass, module);
-      module.start();
-    }
-  }
-
-  private MCAVModule tryPluginLoad(final Class<?> plugin, final MethodHandles.Lookup originalLookup, final MethodType type) {
-    try {
-      final MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(plugin, originalLookup);
-      final MethodHandle constructor = lookup.findConstructor(plugin, type);
-      return (MCAVModule) constructor.invoke();
-    } catch (final Throwable e) {
-      throw new ModuleException(e.getMessage(), e);
-    }
-  }
-
-  /**
-   * Internal implementation
-   */
-  public void shutdownPlugins() {
-    this.modules.values().forEach(MCAVModule::stop);
+  public synchronized Collection<MCAVModule> getModules() {
+    return List.copyOf(this.startOrder);
   }
 }

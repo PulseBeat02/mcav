@@ -17,21 +17,39 @@
  */
 package me.brandonli.mcav.bukkit;
 
-import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import me.brandonli.mcav.bukkit.resourcepack.SimpleResourcePack;
-import me.brandonli.mcav.bukkit.utils.resourcepack.SoundExtractorUtils;
 import me.brandonli.mcav.media.source.uri.UriSource;
+import me.brandonli.mcav.utils.ffmpeg.AudioExtractor;
 
 public final class PackBuilderExample {
 
-  public static void main(final String[] args) throws IOException {
-    final UriSource audio = UriSource.uri(URI.create("http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"));
-    final Path ogg = SoundExtractorUtils.extractOggAudio(audio); // temporary path
+  private static final URI VIDEO = URI.create("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4");
+
+  private static final String PACK_FILE_NAME = "pack.zip";
+
+  private static final String SOUND_KEY = "mcav:example";
+
+  private PackBuilderExample() {
+    throw new UnsupportedOperationException("Example class cannot be instantiated!");
+  }
+
+  static void main(final String[] args) {
+    if (args.length != 1) {
+      final String message = "Usage: PackBuilderExample <resource-pack-format>";
+      throw new IllegalArgumentException(message);
+    }
+
+    final int format = Integer.parseInt(args[0]);
     final SimpleResourcePack pack = SimpleResourcePack.pack();
-    pack.sound("mcav:example", ogg);
-    final Path dest = Path.of("pack.zip");
-    pack.zip(dest);
+    pack.metadata(format, "MCAV example audio");
+
+    final UriSource video = UriSource.uri(VIDEO);
+    final Path sound = AudioExtractor.extractOggVorbis(video);
+    pack.sound(SOUND_KEY, sound);
+
+    final Path destination = Path.of(PACK_FILE_NAME);
+    pack.zip(destination);
   }
 }

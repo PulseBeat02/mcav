@@ -17,50 +17,74 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video;
 
+import com.google.common.base.Preconditions;
 import org.bytedeco.opencv.global.opencv_core;
 import org.bytedeco.opencv.opencv_core.Mat;
 
 /**
- * A filter that flips video frames in a specified direction.
+ * Mirrors frames horizontally, vertically, or both.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class FlipFilter extends MatVideoFilter {
+public final class FlipFilter extends MatVideoFilter {
 
   private final int flipCode;
 
   /**
-   * Constructs a FlipFilter with the specified flip direction.
+   * Creates a new flip filter.
    *
-   * @param direction the direction to flip the video frames
+   * @param direction the direction to mirror in
+   * @throws NullPointerException if {@code direction} is null
+   * @since 1.0.0
    */
   public FlipFilter(final FlipDirection direction) {
-    this.flipCode = direction.code;
+    Preconditions.checkNotNull(direction, "Direction must not be null!");
+
+    this.flipCode = direction.getCode();
   }
 
   /**
-   * {@inheritDoc}
+   * Mirrors the frame in place in the direction of this filter.
+   *
+   * @param matrix the 8-bit BGR matrix of the frame
+   * @return true, because the frame may have changed
+   * @since 1.0.0
    */
   @Override
-  boolean modifyMat(final Mat mat) {
-    opencv_core.flip(mat, mat, this.flipCode);
+  protected boolean modifyMat(final Mat matrix) {
+    opencv_core.flip(matrix, matrix, this.flipCode);
+
     return true;
   }
 
   /**
-   * Enum representing the possible flip directions for the video frames.
+   * The directions {@link FlipFilter} can mirror in.
+   *
+   * <p>This enum is immutable and thread-safe.
+   *
+   * @since 1.0.0
    */
   public enum FlipDirection {
     /**
-     * Horizontal flip.
+     * Mirrors left and right.
+     *
+     * @since 1.0.0
      */
     HORIZONTAL(1),
 
     /**
-     * Vertical flip.
+     * Mirrors top and bottom.
+     *
+     * @since 1.0.0
      */
     VERTICAL(0),
 
     /**
-     * Both horizontal and vertical flip.
+     * Mirrors in both directions, which equals a rotation by 180 degrees.
+     *
+     * @since 1.0.0
      */
     BOTH(-1);
 
@@ -68,6 +92,16 @@ public class FlipFilter extends MatVideoFilter {
 
     FlipDirection(final int code) {
       this.code = code;
+    }
+
+    /**
+     * Returns the OpenCV flip code of this direction.
+     *
+     * @return the flip code
+     * @since 1.0.0
+     */
+    public int getCode() {
+      return this.code;
     }
   }
 }

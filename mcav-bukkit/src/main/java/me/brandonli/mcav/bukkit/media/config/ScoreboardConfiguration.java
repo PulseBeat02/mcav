@@ -17,160 +17,108 @@
  */
 package me.brandonli.mcav.bukkit.media.config;
 
-import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.UUID;
+import me.brandonli.mcav.bukkit.media.image.ScoreboardImage;
+import me.brandonli.mcav.bukkit.media.result.Characters;
+import me.brandonli.mcav.bukkit.media.result.ScoreboardResult;
 
 /**
- * Represents a configuration for scoreboard related prototypes.
+ * Describes an image drawn onto the sidebar scoreboard, for use with {@link ScoreboardImage} and
+ * {@link ScoreboardResult}.
+ *
+ * <p>Every pixel is drawn as the configured character in the color of the pixel, and every row of pixels becomes
+ * one line of the sidebar. The sidebar shows at most 15 lines.
+ *
+ * <p>The viewers collection is not copied, so a concurrent collection can be passed. The renderer checks membership each server tick,
+ * shows the board to new or returning online viewers, and restores removed viewers who still see its board.
+ *
+ * <p>This class is immutable and thread-safe, except for the viewer collection, which it shares with the caller instead
+ * of copying.
+ *
+ * {@snippet :
+ * final int width = 16;
+ * final ScoreboardConfigurationBuilder builder = ScoreboardConfiguration.builder();
+ * final ScoreboardConfiguration configuration = builder
+ *   .viewers(viewers)
+ *   .character(Characters.BLACK_SQUARE)
+ *   .lines(ScoreboardConfiguration.MAXIMUM_LINES)
+ *   .width(width)
+ *   .build();
+ * }
+ *
+ * @since 1.0.0
  */
-public class ScoreboardConfiguration {
+public final class ScoreboardConfiguration {
+
+  /**
+   * The maximum number of lines the sidebar can show.
+   *
+   * @since 1.0.0
+   */
+  public static final int MAXIMUM_LINES = 15;
 
   private final Collection<UUID> viewers;
   private final String character;
   private final int lines;
   private final int width;
 
-  private ScoreboardConfiguration(final Builder<?> builder) {
-    this.viewers = builder.viewers;
-    this.character = builder.character;
-    this.lines = builder.lines;
-    this.width = builder.width;
+  ScoreboardConfiguration(final Collection<UUID> viewers, final String character, final int lines, final int width) {
+    this.viewers = viewers;
+    this.character = character;
+    this.lines = lines;
+    this.width = width;
   }
 
   /**
-   * Gets the viewers of this scoreboard configuration.
+   * Creates a new builder for a scoreboard configuration.
    *
-   * @return the collection of UUIDs representing the viewers
+   * @return a new builder
+   * @since 1.0.0
+   */
+  public static ScoreboardConfigurationBuilder builder() {
+    return new DefaultScoreboardConfigurationBuilder();
+  }
+
+  /**
+   * Returns the players who see the scoreboard.
+   *
+   * @return the original mutable-or-immutable collection supplied to the builder, without a copy; use a
+   *         concurrent collection if another thread changes membership during rendering
+   * @since 1.0.0
    */
   public Collection<UUID> getViewers() {
     return this.viewers;
   }
 
   /**
-   * Gets the character string associated with this scoreboard configuration.
+   * Returns the text drawn for every pixel, usually a single character such as {@code █}.
    *
-   * @return the character string, which may represent a specific
+   * @return the pixel text
+   * @see Characters
+   * @since 1.0.0
    */
   public String getCharacter() {
     return this.character;
   }
 
   /**
-   * Gets the number of lines in the scoreboard.
+   * Returns the height of the image in lines.
    *
-   * @return the line count of the scoreboard
+   * @return the number of lines, at most {@link #MAXIMUM_LINES}
+   * @since 1.0.0
    */
   public int getLines() {
     return this.lines;
   }
 
   /**
-   * Gets the width of the scoreboard.
+   * Returns the width of the image in characters.
    *
-   * @return the character width of the scoreboard
+   * @return the width in characters
+   * @since 1.0.0
    */
   public int getWidth() {
     return this.width;
-  }
-
-  /**
-   * Scoreboard configuration builder abstraction.
-   */
-  public static final class ScoreboardResultBuilder extends Builder<ScoreboardResultBuilder> {
-
-    ScoreboardResultBuilder() {
-      // no-op
-    }
-
-    @Override
-    protected ScoreboardResultBuilder self() {
-      return this;
-    }
-  }
-
-  /**
-   * Creates a new scoreboard configuration builder.
-   *
-   * @return a new scoreboard configuration builder
-   */
-  public static Builder<?> builder() {
-    return new ScoreboardResultBuilder();
-  }
-
-  /**
-   * Abstract builder for scoreboard configurations.
-   *
-   * @param <T> the type of the builder
-   */
-  public abstract static class Builder<T extends Builder<T>> {
-
-    private Collection<UUID> viewers;
-    private String character;
-    private int lines;
-    private int width;
-
-    Builder() {
-      // no-op
-    }
-
-    abstract T self();
-
-    /**
-     * Sets the viewers of this scoreboard configuration.
-     *
-     * @param viewers the viewers to set
-     * @return the builder instance for chaining
-     */
-    public T viewers(final Collection<UUID> viewers) {
-      this.viewers = viewers;
-      return this.self();
-    }
-
-    /**
-     * Sets the character string of this scoreboard configuration.
-     *
-     * @param character the character value to be set
-     * @return the instance of the builder for method chaining
-     */
-    public T character(final String character) {
-      this.character = character;
-      return this.self();
-    }
-
-    /**
-     * Sets the scoreboard lines of this scoreboard configuration.
-     *
-     * @param lines the number of lines to be set
-     * @return the current builder instance
-     */
-    public T lines(final int lines) {
-      this.lines = lines;
-      return this.self();
-    }
-
-    /**
-     * Sets the character width of the scoreboard.
-     *
-     * @param width the width to be set
-     * @return the current builder instance
-     */
-    public T width(final int width) {
-      this.width = width;
-      return this.self();
-    }
-
-    /**
-     * Builds the scoreboard configuration.
-     *
-     * @return a new instance of ScoreboardConfiguration
-     */
-    public ScoreboardConfiguration build() {
-      Preconditions.checkNotNull(this.viewers);
-      Preconditions.checkNotNull(this.character);
-      Preconditions.checkArgument(this.lines > 0, "Lines must be positive");
-      Preconditions.checkArgument(this.width > 0, "Width must be positive");
-      return new ScoreboardConfiguration(this);
-    }
   }
 }

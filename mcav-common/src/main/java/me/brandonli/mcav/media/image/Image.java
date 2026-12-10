@@ -18,6 +18,21 @@
 package me.brandonli.mcav.media.image;
 
 /**
- * Represents an image entity that provides methods to access and manipulate image data.
+ * The base type of images that hold native memory. Images are closed with {@link #close()}, which declares no checked exceptions,
+ * so they can be used in try-with-resources statements without handling exceptions.
+ *
+ * <p>Implementations are not thread-safe.
+ *
+ * @see ImageBuffer
+ * @see DynamicImageBuffer
+ * @since 1.0.0
  */
-public interface Image extends AutoCloseable {}
+public interface Image extends AutoCloseable {
+  /**
+   * Releases the native memory of the image. Calling this method more than once has no effect.
+   *
+   * @since 1.0.0
+   */
+  @Override
+  void close();
+}

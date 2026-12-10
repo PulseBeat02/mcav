@@ -17,40 +17,67 @@
  */
 package me.brandonli.mcav.media.source.device;
 
+import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
 import me.brandonli.mcav.media.source.SourceDetector;
 
 /**
- * Detects device sources. Must be a single integer value for the device identifier.
+ * Detects non-negative whole numbers as capture device indices.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class DeviceSourceDetector implements SourceDetector<DeviceSource> {
+public final class DeviceSourceDetector implements SourceDetector<DeviceSource> {
+
+  private static final String RESOURCE_NULL_MESSAGE = "Resource must not be null!";
 
   /**
-   * Constructs a new {@link DeviceSourceDetector}.
+   * Creates a detector.
+   *
+   * @since 1.0.0
    */
-  public DeviceSourceDetector() {
-    // no-op
+  public DeviceSourceDetector() {}
+
+  /**
+   * Returns whether the string is a non-negative integer, which names a camera index.
+   *
+   * @param resource the string entered by a user
+   * @return true if {@link #createSource(String)} can create a source from it
+   * @throws NullPointerException if {@code resource} is null
+   * @since 1.0.0
+   */
+  @Override
+  public boolean isDetectedSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
+
+    final Integer parsed = Ints.tryParse(resource);
+    return parsed != null && parsed >= 0;
   }
 
   /**
-   * {@inheritDoc}
+   * Creates a device source for the camera index the string holds.
+   *
+   * @param resource the string entered by a user
+   * @return the source
+   * @throws NumberFormatException    if the string is not a decimal {@code int}
+   * @throws IllegalArgumentException if the parsed index is negative
+   * @throws NullPointerException     if {@code resource} is null
+   * @since 1.0.0
    */
   @Override
-  public boolean isDetectedSource(final String raw) {
-    return Ints.tryParse(raw) != null;
-  }
+  public DeviceSource createSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
 
-  /**
-   * {@inheritDoc}
-   */
-  @Override
-  public DeviceSource createSource(final String raw) {
-    final int deviceId = Integer.parseInt(raw);
+    final int deviceId = Integer.parseInt(resource);
     return DeviceSource.device(deviceId);
   }
 
   /**
-   * {@inheritDoc}
+   * Returns {@link SourceDetector#HIGH_PRIORITY}, because a non-negative integer is never meant as a path or a URI.
+   *
+   * @return the priority, higher wins
+   * @since 1.0.0
    */
   @Override
   public int getPriority() {

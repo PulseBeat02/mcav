@@ -17,84 +17,104 @@
  */
 package me.brandonli.mcav.media.player.metadata;
 
+import com.google.common.base.Preconditions;
+
 /**
- * Represents metadata for video-specific properties.
+ * Size, bitrate, and frame rate of a video stream as decoded. Bitrate and frame rate are {@link #UNKNOWN} when
+ * the source does not report them.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface OriginalVideoMetadata extends OriginalMetadata {
   /**
-   * A constant value indicating that an operation or parameter is not applicable or is undefined
-   * in the current context.
-   */
-  int NO_OP = -1;
-
-  /**
-   * An empty instance of {@code VideoMetadata} with all properties set to {@link #NO_OP}.
-   */
-  OriginalVideoMetadata EMPTY = new OriginalVideoMetadataImpl(NO_OP, NO_OP, NO_OP, NO_OP);
-
-  /**
-   * Retrieves the width of the video in pixels.
+   * The value of a property the source does not report.
    *
-   * @return the width of the video as an integer value, measured in pixels
+   * @since 1.0.0
+   */
+  int UNKNOWN = -1;
+
+  /**
+   * Metadata with every property unknown.
+   *
+   * @since 1.0.0
+   */
+  OriginalVideoMetadata EMPTY = new DefaultOriginalVideoMetadata(UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN);
+
+  /**
+   * Creates metadata with every property.
+   *
+   * @param videoWidth     the width in pixels
+   * @param videoHeight    the height in pixels
+   * @param videoBitrate   the bitrate in bits per second, or {@link #UNKNOWN}
+   * @param videoFrameRate the frame rate in frames per second, or {@link #UNKNOWN}
+   * @return the metadata
+   * @throws IllegalArgumentException if either dimension is not positive
+   * @since 1.0.0
+   */
+  static OriginalVideoMetadata of(final int videoWidth, final int videoHeight, final int videoBitrate, final float videoFrameRate) {
+    Preconditions.checkArgument(videoWidth > 0 && videoHeight > 0, "Video size %sx%s must be positive!", videoWidth, videoHeight);
+
+    return new DefaultOriginalVideoMetadata(videoWidth, videoHeight, videoBitrate, videoFrameRate);
+  }
+
+  /**
+   * Creates metadata with a size and frame rate.
+   *
+   * @param videoWidth     the width in pixels
+   * @param videoHeight    the height in pixels
+   * @param videoFrameRate the frame rate in frames per second, or {@link #UNKNOWN}
+   * @return the metadata
+   * @throws IllegalArgumentException if either dimension is not positive
+   * @since 1.0.0
+   */
+  static OriginalVideoMetadata of(final int videoWidth, final int videoHeight, final float videoFrameRate) {
+    return of(videoWidth, videoHeight, UNKNOWN, videoFrameRate);
+  }
+
+  /**
+   * Creates metadata with a size only.
+   *
+   * @param width  the width in pixels
+   * @param height the height in pixels
+   * @return the metadata
+   * @throws IllegalArgumentException if either dimension is not positive
+   * @since 1.0.0
+   */
+  static OriginalVideoMetadata of(final int width, final int height) {
+    return of(width, height, UNKNOWN, UNKNOWN);
+  }
+
+  /**
+   * Returns the width of the decoded frames.
+   *
+   * @return the width in pixels, or {@link #UNKNOWN} in {@link #EMPTY}
+   * @since 1.0.0
    */
   int getVideoWidth();
 
   /**
-   * Retrieves the video height in pixels.
+   * Returns the height of the decoded frames.
    *
-   * @return the height of the video as an integer value in pixels
+   * @return the height in pixels, or {@link #UNKNOWN} in {@link #EMPTY}
+   * @since 1.0.0
    */
   int getVideoHeight();
 
   /**
-   * Retrieves the bitrate of the video in bits per second (bps).
+   * Returns the bitrate of the video stream.
    *
-   * @return the video bitrate as an integer value in bits per second (bps)
+   * @return the bitrate in bits per second, or {@link #UNKNOWN}
+   * @since 1.0.0
    */
   int getVideoBitrate();
 
   /**
-   * Retrieves the frame rate of the video in frames per second (fps).
+   * Returns the frame rate of the video stream.
    *
-   * @return the video frame rate as a floating-point value in frames per second
+   * @return the frame rate in frames per second, or {@link #UNKNOWN}
+   * @since 1.0.0
    */
   float getVideoFrameRate();
-
-  /**
-   * Creates a new instance of {@code VideoMetadata} with the specified video properties.
-   *
-   * @param videoWidth     the width of the video in pixels
-   * @param videoHeight    the height of the video in pixels
-   * @param videoBitrate   the bitrate of the video in kilobits per second (kbps)
-   * @param videoFrameRate the frame rate of the video in frames per second (fps)
-   * @return a new {@code VideoMetadata} instance containing the specified video properties
-   */
-  static OriginalVideoMetadata of(final int videoWidth, final int videoHeight, final int videoBitrate, final float videoFrameRate) {
-    return new OriginalVideoMetadataImpl(videoWidth, videoHeight, videoBitrate, videoFrameRate);
-  }
-
-  /**
-   * Creates a new instance of {@code VideoMetadata} with the specified video properties.
-   *
-   * @param videoWidth     the width of the video in pixels
-   * @param videoHeight    the height of the video in pixels
-   * @param videoFrameRate the frame rate of the video in frames per second (fps)
-   * @return a new {@code VideoMetadata} instance containing the specified video properties
-   */
-  static OriginalVideoMetadata of(final int videoWidth, final int videoHeight, final float videoFrameRate) {
-    return new OriginalVideoMetadataImpl(videoWidth, videoHeight, NO_OP, videoFrameRate);
-  }
-
-  /**
-   * Creates a new instance of {@code VideoMetadata} with the specified width and height.
-   * This method sets the bitrate to a default value and the frame rate to a no-operation value.
-   *
-   * @param width  the width of the video in pixels
-   * @param height the height of the video in pixels
-   * @return a new {@code VideoMetadata} instance containing the specified width and height,
-   * along with default values for bitrate and frame rate
-   */
-  static OriginalVideoMetadata of(final int width, final int height) {
-    return new OriginalVideoMetadataImpl(width, height, NO_OP, NO_OP);
-  }
 }

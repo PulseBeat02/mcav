@@ -17,67 +17,102 @@
  */
 package me.brandonli.mcav.media.image;
 
-import java.io.IOException;
+import com.google.common.base.Preconditions;
 import java.util.List;
 import me.brandonli.mcav.media.source.file.FileSource;
 import me.brandonli.mcav.media.source.uri.UriSource;
+import me.brandonli.mcav.utils.FileOperationException;
+import me.brandonli.mcav.utils.http.DownloadException;
 
 /**
- * Represents a dynamic image, which is a sequence of static images (frames) that can be displayed
- * in a specific order.
- * <p>
- * This interface provides methods to retrieve the frames, frame rate, and the total number of frames
- * in the dynamic image.
+ * An animated image, such as a GIF, decoded into its individual frames.
+ *
+ * <p>All frames are decoded up front and kept in memory, which makes animations easy to play in a loop but
+ * unsuitable for long videos; use a video player for those. The frames are owned by the animation and released
+ * together with it.
+ *
+ * <p>Implementations are not thread-safe.
+ *
+ * {@snippet :
+ * final String fileName = "animation.gif";
+ * final Path file = Path.of(fileName);
+ * final FileSource source = FileSource.path(file);
+ * try (final DynamicImageBuffer animation = DynamicImageBuffer.path(source)) {
+ *   final float frameRate = animation.getFrameRate();
+ *   final List<ImageBuffer> frames = animation.getFrames();
+ * }
+ * }
+ *
+ * @since 1.0.0
  */
 public interface DynamicImageBuffer extends Image {
   /**
-   * Retrieves the frames of the dynamic image.
+   * Decodes an animated image file.
    *
-   * @return a list of static images representing the frames
+   * @param source the image file
+   * @return the decoded animation
+   * @throws ImageDecodingException   if the file cannot be decoded
+   * @throws IllegalArgumentException if decoding succeeds but yields no image frames
+   * @throws NullPointerException     if {@code source} is null
+   * @since 1.0.0
+   */
+  static DynamicImageBuffer path(final FileSource source) {
+    Preconditions.checkNotNull(source, "Source must not be null!");
+
+    return new FfmpegDynamicImageBuffer(source);
+  }
+
+  /**
+   * Downloads and decodes an animated image.
+   *
+   * @param source the URI of the image
+   * @return the decoded animation
+   * @throws ImageDecodingException   if the downloaded file cannot be decoded
+   * @throws DownloadException        if the image cannot be downloaded, including when it is larger than
+   *                                  {@link me.brandonli.mcav.utils.IoUtils#MAXIMUM_IMAGE_BYTES}
+   * @throws FileOperationException   if the downloaded image cannot be moved into the cache folder
+   * @throws IllegalArgumentException if decoding succeeds but yields no image frames
+   * @throws NullPointerException     if {@code source} is null
+   * @since 1.0.0
+   */
+  static DynamicImageBuffer uri(final UriSource source) {
+    Preconditions.checkNotNull(source, "Source must not be null!");
+
+    return new FfmpegDynamicImageBuffer(source);
+  }
+
+  /**
+   * Returns every frame of the animation in playback order.
+   *
+   * @return an unmodifiable list of borrowed frames; the images must not be released individually, and the image data becomes invalid when the animation closes
+   * @since 1.0.0
    */
   List<ImageBuffer> getFrames();
 
   /**
-   * Retrieves the frame rate of the dynamic image.
+   * Returns the playback speed of the animation.
    *
-   * @return the frame rate in frames per second
+   * @return the decoder's positive finite reported rate in frames per second, or a rate derived from
+   *         frame timestamps; the fallback is 10 frames per second when neither is available
+   * @since 1.0.0
    */
   float getFrameRate();
 
   /**
-   * Retrieves a specific frame from the dynamic image.
+   * Returns one frame of the animation.
    *
-   * @param index the index of the frame to retrieve
-   * @return the static image at the specified index
+   * @param index the index of the frame, from 0 to {@code getFrameCount() - 1}
+   * @return the frame, which must not be released individually
+   * @throws IndexOutOfBoundsException if {@code index} is negative or at least {@link #getFrameCount()}
+   * @since 1.0.0
    */
-  ImageBuffer getFrame(int index);
+  ImageBuffer getFrame(final int index);
 
   /**
-   * Retrieves the total number of frames in the dynamic image.
+   * Returns the number of frames of the animation.
    *
-   * @return the total number of frames
+   * @return the frame count
+   * @since 1.0.0
    */
   int getFrameCount();
-
-  /**
-   * Creates a new instance of {@link DynamicImageBuffer} from a {@link FileSource}.
-   *
-   * @param source the file source to create the dynamic image from
-   * @return a new instance of {@link DynamicImageBuffer}
-   * @throws IOException if an I/O error occurs
-   */
-  static DynamicImageBuffer path(final FileSource source) throws IOException {
-    return new DynamicImageBufferImpl(source);
-  }
-
-  /**
-   * Creates a new instance of {@link DynamicImageBuffer} from a {@link UriSource}.
-   *
-   * @param source the URI source to create the dynamic image from
-   * @return a new instance of {@link DynamicImageBuffer}
-   * @throws IOException if an I/O error occurs
-   */
-  static DynamicImageBuffer uri(final UriSource source) throws IOException {
-    return new DynamicImageBufferImpl(source);
-  }
 }

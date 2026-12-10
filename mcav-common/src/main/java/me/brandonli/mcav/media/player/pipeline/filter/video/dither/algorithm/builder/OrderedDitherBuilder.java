@@ -17,36 +17,45 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.builder;
 
-import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.ordered.BayerDither;
+import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.ordered.OrderedDither;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.ordered.PixelMapper;
+import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.DitherPalette;
 
 /**
- * Defines a builder interface for the construction of {@code OrderedDither}.
+ * Builds ordered dithering algorithms.
  *
- * @param <T> the type of {@link BayerDither} that this builder will produce.
- * @param <B> the type of the builder itself, allowing for method chaining.
+ * <p>Builders are not thread-safe; use one per thread.
+ *
+ * @since 1.0.0
  */
-public interface OrderedDitherBuilder<T extends BayerDither, B extends OrderedDitherBuilder<T, B>> extends DitherAlgorithmBuilder<T, B> {
+public interface OrderedDitherBuilder extends DitherAlgorithmBuilder {
   /**
-   * Configures the builder with a specific {@link PixelMapper} representing a dither matrix
-   * and returns the builder instance for method-chaining purposes.
+   * Creates an ordered algorithm from the dither matrix and palette set on this builder.
    *
-   * @param matrix the {@link PixelMapper} instance defining the dither matrix to be applied.
-   *               This matrix determines how pixel data is transformed during the dithering process.
-   * @return the builder instance after the dither matrix has been set.
+   * @return the algorithm
+   * @since 1.0.0
    */
-  @SuppressWarnings("unchecked")
-  default B withDitherMatrix(final PixelMapper matrix) {
-    this.setDitherMatrix(matrix);
-    return (B) this;
-  }
+  @Override
+  OrderedDither build();
 
   /**
-   * Sets the dither matrix to be used for ordered dithering.
+   * Sets the palette the ordered algorithm reduces images to. Defaults to the Minecraft map palette.
    *
-   * @param matrix the {@link PixelMapper} representing the dither matrix.
-   *               The provided matrix defines how pixel values are transformed
-   *               during the dithering process. It must not be null.
+   * @param palette the palette
+   * @return this builder
+   * @throws NullPointerException if {@code palette} is null
+   * @since 1.0.0
    */
-  void setDitherMatrix(final PixelMapper matrix);
+  @Override
+  OrderedDitherBuilder palette(final DitherPalette palette);
+
+  /**
+   * Sets the threshold pattern. Defaults to a 2x2 Bayer matrix at normal strength.
+   *
+   * @param mapper the threshold pattern
+   * @return this builder
+   * @throws NullPointerException if {@code mapper} is null
+   * @since 1.0.0
+   */
+  OrderedDitherBuilder ditherMatrix(final PixelMapper mapper);
 }

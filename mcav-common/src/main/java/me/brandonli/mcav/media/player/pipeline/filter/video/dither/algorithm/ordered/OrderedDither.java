@@ -17,11 +17,12 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.ordered;
 
-import java.nio.ByteBuffer;
-import java.util.HashSet;
-import java.util.Set;
+import com.google.common.base.Preconditions;
+import java.util.Arrays;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import me.brandonli.mcav.media.image.ImageBuffer;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.DitherUtils;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.AbstractDitherAlgorithm;
@@ -29,146 +30,200 @@ import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.Par
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.DitherPalette;
 
 /**
- * Implementation of Bayer Dithering algorithm using a predefined color palette and a pixel mapping matrix.
+ * Ordered dithering, which adds a tiled threshold pattern to every pixel before picking the closest palette
+ * color.
+ *
+ * <p>Ordered dithering is fully parallel and needs no state, so it is fast and perfectly stable between frames,
+ * at the cost of a visible regular pattern. The pattern offsets are scaled to a channel spacing between
+ * palette colors estimated from their count; this is not a measured distance between particular colors.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class OrderedDither extends AbstractDitherAlgorithm implements BayerDither, ParallelDitherAlgorithm {
 
-  private final DitherPalette palette;
-  private final float[][] precalc;
-  private final int avgLevel;
-  private final int xdim;
-  private final int ydim;
+  private static final int CHANNEL_MASK = 0xFF;
+  private static final int RED_SHIFT = 16;
+  private static final int GREEN_SHIFT = 8;
+
+  private static final int MINIMUM_ROWS_PER_TASK = 16;
+  private static final int TASKS_PER_THREAD = 2;
+
+  private static final int MAXIMUM_OFFSET = 255;
+  private static final double COLOR_RANGE = 256.0;
+
+  private final int[][] offsets;
+  private final int patternWidth;
+  private final int patternHeight;
 
   /**
-   * Constructs an OrderedDither instance with the specified color palette and pixel mapping matrix.
+   * Creates a new ordered dithering algorithm.
    *
-   * @param palette the color palette to be used for dithering. If null, a default palette is used.
-   * @param mapper  the pixel mapper
+   * @param palette the palette to reduce images to
+   * @param mapper  the threshold pattern
+   * @throws NullPointerException     if {@code palette}, {@code mapper} is null
+   * @throws IllegalArgumentException if the matrix of {@code mapper} is empty or its rows differ in length
+   * @since 1.0.0
    */
   public OrderedDither(final DitherPalette palette, final PixelMapper mapper) {
-    this.palette = palette == null ? DitherPalette.DEFAULT_MAP_PALETTE : palette;
-    this.precalc = mapper.getMatrix();
-    this.ydim = this.precalc.length;
-    this.xdim = this.precalc[0].length;
-    this.avgLevel = this.calculateAverageLevel(this.palette);
+    super(palette);
+    Preconditions.checkNotNull(mapper, "Pixel mapper must not be null!");
+
+    final float[][] matrix = mapper.getMatrix();
+    final boolean rectangular = isRectangularAndNotEmpty(matrix);
+    Preconditions.checkArgument(rectangular, "Pixel mapper matrix must be rectangular and not empty!");
+
+    final int size = palette.getSize();
+    final int reservedIndices = palette.getReservedIndices();
+    final int levels = size - reservedIndices;
+    final float spread = computeSpread(levels);
+    this.patternHeight = matrix.length;
+    this.patternWidth = matrix[0].length;
+    this.offsets = new int[this.patternHeight][this.patternWidth];
+    for (int row = 0; row < this.patternHeight; row++) {
+      for (int column = 0; column < this.patternWidth; column++) {
+        this.offsets[row][column] = Math.clamp(Math.round(matrix[row][column] * spread), -MAXIMUM_OFFSET, MAXIMUM_OFFSET);
+      }
+    }
   }
 
-  private int calculateAverageLevel(final DitherPalette palette) {
-    final int[] colors = palette.getPalette();
-    final Set<Integer> redValues = new HashSet<>();
-    final Set<Integer> greenValues = new HashSet<>();
-    final Set<Integer> blueValues = new HashSet<>();
-    for (final int color : colors) {
-      redValues.add((color >> 16) & 0xFF);
-      greenValues.add((color >> 8) & 0xFF);
-      blueValues.add(color & 0xFF);
+  private static boolean isRectangularAndNotEmpty(final float[][] matrix) {
+    if (matrix.length == 0) {
+      return false;
     }
-    final int redLevels = redValues.size();
-    final int greenLevels = greenValues.size();
-    final int blueLevels = blueValues.size();
-    return Math.max(2, (redLevels + greenLevels + blueLevels) / 3);
+
+    final int columns = matrix[0].length;
+    final Stream<float[]> rows = Arrays.stream(matrix);
+    return columns > 0 && rows.allMatch(row -> row.length == columns);
+  }
+
+  private static float computeSpread(final int levels) {
+    final int usableLevels = Math.max(1, levels);
+    final double colorsPerAxis = Math.cbrt(usableLevels);
+    return (float) (COLOR_RANGE / colorsPerAxis);
   }
 
   /**
-   * {@inheritDoc}
+   * Dithers an image into palette indices by adding the tiled threshold pattern before picking the closest color.
+   * The image is not modified.
+   *
+   * @param image the image to dither
+   * @return the palette index of every pixel, laid out row by row
+   * @throws NullPointerException  if {@code image} is null
+   * @throws IllegalStateException if the image has been released
+   * @since 1.0.0
    */
   @Override
   public byte[] ditherIntoBytes(final ImageBuffer image) {
-    final int[] buffer = image.getPixels();
-    final int width = image.getWidth();
-    final int length = buffer.length;
-    final int height = length / width;
-    final ByteBuffer data = ByteBuffer.allocate(length);
-    for (int y = 0; y < height; y++) {
-      final int yIndex = y * width;
-      for (int x = 0; x < width; x++) {
-        final int index = yIndex + x;
-        final int color = buffer[index];
-        int r = (color >> 16) & 0xFF;
-        int g = (color >> 8) & 0xFF;
-        int b = color & 0xFF;
-        final float threshold = this.precalc[y % this.ydim][x % this.xdim];
-        r = this.adjustColorBasedOnThreshold(r, threshold);
-        g = this.adjustColorBasedOnThreshold(g, threshold);
-        b = this.adjustColorBasedOnThreshold(b, threshold);
-        data.put(DitherUtils.getBestColor(this.palette, r, g, b));
-      }
-    }
-    return data.array();
-  }
+    checkImage(image);
 
-  private int adjustColorBasedOnThreshold(final int colorValue, final float threshold) {
-    final float step = 255.0f / (this.avgLevel - 1);
-    final float normalizedThreshold = (threshold / 255.0f) * step;
-    final float adjustedValue = colorValue + normalizedThreshold;
-    final int quantizedLevel = Math.round(adjustedValue / step);
-    return Math.min(255, Math.max(0, Math.round(quantizedLevel * step)));
+    final int width = image.getWidth();
+    final int[] pixels = image.getPixels();
+    final int height = pixels.length / width;
+    final byte[] indices = new byte[pixels.length];
+    this.ditherRows(pixels, width, 0, height, indices);
+    return indices;
   }
 
   /**
-   * {@inheritDoc}
+   * Dithers an image into palette indices, splitting it into bands that the threads of the pool dither. Every band
+   * but the bottom one holds at least 16 rows. The result is identical to {@link #ditherIntoBytes(ImageBuffer)}.
    *
-   * <p>Each row is independent (no error propagation), so rows are spread across the workers of
-   * the supplied {@link ForkJoinPool} via a parallel {@link IntStream}.
+   * @param image the image to dither, which must not be modified while the method runs
+   * @param pool  the pool that runs the work
+   * @return the palette index of every pixel, laid out row by row
+   * @throws NullPointerException                            if the image or pool is null
+   * @throws java.util.concurrent.RejectedExecutionException if the pool rejects submitted work
+   * @throws IllegalStateException                           if the image has been released
+   * @since 1.0.0
    */
   @Override
   public byte[] ditherIntoBytes(final ImageBuffer image, final ForkJoinPool pool) {
-    final int[] buffer = image.getPixels();
+    checkImage(image);
+    Preconditions.checkNotNull(pool, "Pool must not be null!");
+
     final int width = image.getWidth();
-    final int length = buffer.length;
-    final int height = length / width;
-    final byte[] data = new byte[length];
-    pool
-      .submit(() ->
-        IntStream.range(0, height)
-          .parallel()
-          .forEach(y -> {
-            final int yIndex = y * width;
-            for (int x = 0; x < width; x++) {
-              final int index = yIndex + x;
-              final int color = buffer[index];
-              int r = (color >> 16) & 0xFF;
-              int g = (color >> 8) & 0xFF;
-              int b = color & 0xFF;
-              final float threshold = this.precalc[y % this.ydim][x % this.xdim];
-              r = this.adjustColorBasedOnThreshold(r, threshold);
-              g = this.adjustColorBasedOnThreshold(g, threshold);
-              b = this.adjustColorBasedOnThreshold(b, threshold);
-              data[index] = DitherUtils.getBestColor(this.palette, r, g, b);
-            }
-          })
-      )
-      .join();
-    return data;
+    final int[] pixels = image.getPixels();
+    final int height = pixels.length / width;
+    final byte[] indices = new byte[pixels.length];
+    final int parallelism = pool.getParallelism();
+    final int rowLimitedTasks = height / MINIMUM_ROWS_PER_TASK;
+    final int taskCount = Math.clamp(rowLimitedTasks, 1, parallelism * TASKS_PER_THREAD);
+    this.ditherInParallel(pixels, width, indices, pool, taskCount);
+    return indices;
   }
 
-  /**
-   * {@inheritDoc}
-   */
-  @Override
-  public void dither(final int[] buffer, final int width) {
-    final int height = buffer.length / width;
-    for (int y = 0; y < height; y++) {
-      final int yIndex = y * width;
-      for (int x = 0; x < width; x++) {
-        final int index = yIndex + x;
-        final int color = buffer[index];
-        int r = (color >> 16) & 0xFF;
-        int g = (color >> 8) & 0xFF;
-        int b = color & 0xFF;
-        r = (r += (int) this.precalc[y % this.ydim][x % this.xdim]) > 255 ? 255 : Math.max(r, 0);
-        g = (g += (int) this.precalc[y % this.ydim][x % this.xdim]) > 255 ? 255 : Math.max(g, 0);
-        b = (b += (int) this.precalc[y % this.ydim][x % this.xdim]) > 255 ? 255 : Math.max(b, 0);
-        buffer[index] = DitherUtils.getBestColorNormal(this.palette, r, g, b);
+  private void ditherInParallel(final int[] pixels, final int width, final byte[] indices, final ForkJoinPool pool, final int taskCount) {
+    final int height = pixels.length / width;
+    final int rowsPerTask = (height + taskCount - 1) / taskCount;
+    final Runnable work = () -> this.ditherTasks(pixels, width, indices, taskCount, rowsPerTask);
+    final ForkJoinTask<?> task = pool.submit(work);
+    task.join();
+  }
+
+  private void ditherTasks(final int[] pixels, final int width, final byte[] indices, final int taskCount, final int rowsPerTask) {
+    final IntStream tasks = IntStream.range(0, taskCount);
+    final IntStream parallelTasks = tasks.parallel();
+    parallelTasks.forEach(taskIndex -> this.ditherTask(pixels, width, indices, taskIndex, rowsPerTask));
+  }
+
+  private void ditherTask(final int[] pixels, final int width, final byte[] indices, final int taskIndex, final int rowsPerTask) {
+    final int height = pixels.length / width;
+    final int startY = taskIndex * rowsPerTask;
+    final int endY = Math.min(startY + rowsPerTask, height);
+    this.ditherRows(pixels, width, startY, endY, indices);
+  }
+
+  private void ditherRows(final int[] pixels, final int width, final int startY, final int endY, final byte[] indices) {
+    final DitherPalette palette = this.getPalette();
+    final byte[] colorMap = palette.getColorMap();
+    for (int row = startY; row < endY; row++) {
+      final int[] patternRow = this.offsets[row % this.patternHeight];
+      final int rowStart = row * width;
+      for (int column = 0; column < width; column++) {
+        final int index = rowStart + column;
+        final int offset = patternRow[column % this.patternWidth];
+        final int argb = pixels[index];
+        final int red = DitherUtils.clamp(((argb >> RED_SHIFT) & CHANNEL_MASK) + offset);
+        final int green = DitherUtils.clamp(((argb >> GREEN_SHIFT) & CHANNEL_MASK) + offset);
+        final int blue = DitherUtils.clamp((argb & CHANNEL_MASK) + offset);
+        final int lookup = DitherUtils.getLookupIndex(red, green, blue);
+        indices[index] = colorMap[lookup];
       }
     }
   }
 
   /**
-   * {@inheritDoc}
+   * Dithers pixels in place by adding the tiled threshold pattern and replacing every pixel with the closest palette
+   * color.
+   *
+   * @param buffer the ARGB pixels laid out row by row, which are replaced with palette colors
+   * @param width  the width of the image, which must divide the length of the buffer
+   * @throws NullPointerException     if {@code buffer} is null
+   * @throws IllegalArgumentException if width is not positive or does not divide the buffer length
+   * @since 1.0.0
    */
   @Override
-  public DitherPalette getPalette() {
-    return this.palette;
+  public void dither(final int[] buffer, final int width) {
+    checkBuffer(buffer, width);
+
+    final DitherPalette palette = this.getPalette();
+    final int[] fullColorMap = palette.getFullColorMap();
+    final int height = buffer.length / width;
+    for (int row = 0; row < height; row++) {
+      final int[] patternRow = this.offsets[row % this.patternHeight];
+      final int rowStart = row * width;
+      for (int column = 0; column < width; column++) {
+        final int index = rowStart + column;
+        final int offset = patternRow[column % this.patternWidth];
+        final int argb = buffer[index];
+        final int red = DitherUtils.clamp(((argb >> RED_SHIFT) & CHANNEL_MASK) + offset);
+        final int green = DitherUtils.clamp(((argb >> GREEN_SHIFT) & CHANNEL_MASK) + offset);
+        final int blue = DitherUtils.clamp((argb & CHANNEL_MASK) + offset);
+        final int lookup = DitherUtils.getLookupIndex(red, green, blue);
+        buffer[index] = fullColorMap[lookup];
+      }
+    }
   }
 }

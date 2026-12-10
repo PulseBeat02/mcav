@@ -1,0 +1,56 @@
+[
+  {
+    "platform": {
+      "os": "WINDOWS",
+      "arch": "X86",
+      "bits": "BITS_64"
+    },
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+    "hash": "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
+  },
+  {
+    "platform": {
+      "os": "WINDOWS",
+      "arch": "X86",
+      "bits": "BITS_32"
+    },
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win32/vlc-3.0.24-win32.zip",
+    "hash": "8511356afd680817f3aea624c63032d0936f3d77b2175fb36c8fc16adf9744e8"
+  },
+  {
+    "platform": {
+      "os": "WINDOWS",
+      "arch": "ARM",
+      "bits": "BITS_64"
+    },
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/winarm64/vlc-3.0.24-winarm64.zip",
+    "hash": "f096226211f67f8e06e50cd0d6a948d842db128ff22a676dc1ca1cc6114baba5"
+  },
+  {
+    "platform": {
+      "os": "MAC",
+      "arch": "ARM",
+      "bits": "BITS_64"
+    },
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/macosx/vlc-3.0.24-arm64.dmg",
+    "hash": "64a89d93cdd30b0e97131743e246373db82d6826ea882d265d46d74b136da2b7"
+  },
+  {
+    "platform": {
+      "os": "MAC",
+      "arch": "X86",
+      "bits": "BITS_64"
+    },
+    "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/macosx/vlc-3.0.24-intel64.dmg",
+    "hash": "1ef6c903e2dc026d4e58ddf7b2a9ed0eb6f8caf80a9a9f46f96490340b962707"
+  },
+  {
+    "platform": {
+      "os": "LINUX",
+      "arch": "X86",
+      "bits": "BITS_64"
+    },
+    "url": "https://github.com/ivan-hc/VLC-appimage/releases/download/20261001-112729/VLC-media-player_3.0.23_2-16-archimage5.0-x86_64.AppImage",
+    "hash": "7f6772a5a0e1d242b233e597a2833d38d0b1d1ec83ccae4e905430dfad754ab9"
+  }
+]

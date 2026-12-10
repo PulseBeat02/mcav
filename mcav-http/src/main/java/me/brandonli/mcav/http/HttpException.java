@@ -18,22 +18,41 @@
 package me.brandonli.mcav.http;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * Represents a critical exception that occurs during HTTP operations, like loading the
- * default HTML template or handling WebSocket connections.
+ * Thrown when the HTTP server cannot be started, for example because the port is already in use.
+ *
+ * <p>This is the module's own exception and an {@link MCAVException}: starting the server depends on the
+ * machine, such as another program that already listens on the port, not on the state of the server object or on a
+ * programming error. It is unchecked, so a caller that cannot recover does not have to declare it, and a caller that
+ * can recover catches it and tries another port.
+ *
+ * @since 1.0.0
  */
-public class HttpException extends AssertionError {
+public final class HttpException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = -4536819561346624904L;
 
-  HttpException(final @Nullable String message) {
+  /**
+   * Creates an exception with a message.
+   *
+   * @param message the detail message, which says why the server did not start
+   * @since 1.0.0
+   */
+  public HttpException(final String message) {
     super(message);
   }
 
-  HttpException(final @Nullable String message, final @Nullable Throwable cause) {
+  /**
+   * Creates an exception with a message and the exception that caused it.
+   *
+   * @param message the detail message, which says why the server did not start
+   * @param cause   the failure of the web framework that caused this exception
+   * @since 1.0.0
+   */
+  public HttpException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

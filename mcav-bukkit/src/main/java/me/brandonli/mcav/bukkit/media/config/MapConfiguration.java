@@ -17,246 +17,152 @@
  */
 package me.brandonli.mcav.bukkit.media.config;
 
-import com.google.common.base.Preconditions;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 import java.util.UUID;
+import me.brandonli.mcav.bukkit.media.image.MapImage;
+import me.brandonli.mcav.bukkit.media.result.CompressedMapResult;
+import me.brandonli.mcav.bukkit.media.result.MapResult;
 
 /**
- * Represents a configuration for map related prototypes.
+ * Describes a screen made of maps, for use with {@link MapImage}, {@link MapResult} and {@link CompressedMapResult}.
+ *
+ * <p>The screen is a grid of {@code mapBlockWidth x mapBlockHeight} maps with consecutive ids, starting at
+ * {@link #getMap()} for the top left map and counting row by row. A map holds 128x128 pixels, so the screen has a
+ * native resolution of {@code 128 * mapBlockWidth} by {@code 128 * mapBlockHeight} pixels. Images that are
+ * smaller than the screen are centered, and images that are larger are cropped equally on every side.
+ *
+ * <p>The viewers collection is not copied. It is read for every frame, so a concurrent collection can be passed
+ * to add or remove viewers while media is playing.
+ *
+ * {@snippet :
+ * final int firstMapId = 0;
+ * final int mapBlockWidth = 5;
+ * final int mapBlockHeight = 5;
+ * final MapConfigurationBuilder builder = MapConfiguration.builder();
+ * final MapConfiguration configuration = builder
+ *   .viewers(viewers)
+ *   .map(firstMapId)
+ *   .mapBlockWidth(mapBlockWidth)
+ *   .mapBlockHeight(mapBlockHeight)
+ *   .build();
+ * }
+ *
+ * <p>This configuration does not create map items, reserve map ids or place item frames. The caller supplies
+ * the display surfaces and ensures the consecutive ids belong to this screen. Resizing is disabled by default.
+ *
+ * <p>This class is immutable and thread-safe, except for the viewer collection, which it shares with the caller instead
+ * of copying.
+ *
+ * @since 1.0.0
  */
-public class MapConfiguration {
+public final class MapConfiguration {
 
-  private final List<Integer> mapIds;
   private final Collection<UUID> viewers;
   private final int map;
   private final int mapBlockWidth;
   private final int mapBlockHeight;
   private final int mapWidthResolution;
   private final int mapHeightResolution;
-  private final boolean resize;
+  private final boolean shouldResize;
 
-  private MapConfiguration(final Builder<?> builder) {
-    this.mapIds = new ArrayList<>();
-    this.viewers = builder.viewers;
-    this.map = builder.map;
-    this.mapBlockWidth = builder.mapBlockWidth;
-    this.mapBlockHeight = builder.mapBlockHeight;
-    this.mapWidthResolution = builder.mapWidthResolution;
-    this.mapHeightResolution = builder.mapHeightResolution;
-    this.resize = builder.resize;
+  MapConfiguration(
+    final Collection<UUID> viewers,
+    final int map,
+    final int mapBlockWidth,
+    final int mapBlockHeight,
+    final int mapWidthResolution,
+    final int mapHeightResolution,
+    final boolean shouldResize
+  ) {
+    this.viewers = viewers;
+    this.map = map;
+    this.mapBlockWidth = mapBlockWidth;
+    this.mapBlockHeight = mapBlockHeight;
+    this.mapWidthResolution = mapWidthResolution;
+    this.mapHeightResolution = mapHeightResolution;
+    this.shouldResize = shouldResize;
   }
 
   /**
-   * Checks if the media should be resized to fit the map screen.
+   * Creates a new builder for a map configuration.
    *
-   * @return true if the media should be resized, false otherwise
+   * @return a new builder
+   * @since 1.0.0
+   */
+  public static MapConfigurationBuilder builder() {
+    return new DefaultMapConfigurationBuilder();
+  }
+
+  /**
+   * Returns whether frames should be resized to the configured resolution before they are displayed.
+   *
+   * @return true if frames should be resized, false otherwise
+   * @since 1.0.0
    */
   public boolean shouldResize() {
-    return this.resize;
+    return this.shouldResize;
   }
 
   /**
-   * Gets the list of map IDs associated with this configuration.
+   * Returns the players who see the maps.
    *
-   * @return a list of integers representing the map IDs
-   */
-  public List<Integer> getMapIds() {
-    return this.mapIds;
-  }
-
-  /**
-   * Gets the viewers of this map configuration.
-   *
-   * @return the viewers
+   * @return the original mutable-or-immutable collection supplied to the builder, without a copy; use a
+   *         concurrent collection if another thread changes membership during rendering
+   * @since 1.0.0
    */
   public Collection<UUID> getViewers() {
     return this.viewers;
   }
 
   /**
-   * Gets the map ID.
+   * Returns the id of the top left map of the screen.
    *
-   * @return the map ID as an integer
+   * @return the id of the first map
+   * @since 1.0.0
    */
   public int getMap() {
     return this.map;
   }
 
   /**
-   * Gets the width of the whole map screen in blocks.
+   * Returns the width of the screen in maps.
    *
-   * @return the width of the map screen in blocks
+   * @return the number of maps horizontally
+   * @since 1.0.0
    */
   public int getMapBlockWidth() {
     return this.mapBlockWidth;
   }
 
   /**
-   * Gets the height of the whole map screen in blocks.
+   * Returns the height of the screen in maps.
    *
-   * @return the height of the map screen in blocks
+   * @return the number of maps vertically
+   * @since 1.0.0
    */
   public int getMapBlockHeight() {
     return this.mapBlockHeight;
   }
 
   /**
-   * Gets the width of the whole map screen in pixels.
+   * Returns the width in pixels that images are resized to if {@link #shouldResize()} is set. Defaults to the native
+   * width of the screen.
    *
-   * @return the width of the map screen in pixels
+   * @return the target width in pixels
+   * @since 1.0.0
    */
   public int getMapWidthResolution() {
     return this.mapWidthResolution;
   }
 
   /**
-   * Gets the height of the whole map screen in pixels.
+   * Returns the height in pixels that images are resized to if {@link #shouldResize()} is set. Defaults to the native
+   * height of the screen.
    *
-   * @return the height of the map screen in pixels
+   * @return the target height in pixels
+   * @since 1.0.0
    */
   public int getMapHeightResolution() {
     return this.mapHeightResolution;
-  }
-
-  /**
-   * Map configuration builder abstraction.
-   */
-  public static final class MapResultBuilder extends Builder<MapResultBuilder> {
-
-    MapResultBuilder() {
-      // no-op
-    }
-
-    @Override
-    protected MapResultBuilder self() {
-      return this;
-    }
-  }
-
-  /**
-   * Creates a new map configuration builder.
-   *
-   * @return a new map configuration builder
-   */
-  public static Builder<?> builder() {
-    return new MapResultBuilder();
-  }
-
-  /**
-   * Abstract builder for map configurations.
-   *
-   * @param <T> the type of the builder
-   */
-  public abstract static class Builder<T extends Builder<T>> {
-
-    private Collection<UUID> viewers;
-    private int map;
-    private int mapBlockWidth;
-    private int mapBlockHeight;
-    private int mapWidthResolution;
-    private int mapHeightResolution;
-    private boolean resize;
-
-    Builder() {
-      // no-op
-    }
-
-    abstract T self();
-
-    /**
-     * Sets whether to resize the media to fit the map screen.
-     * @param resize true to resize the media, false to keep original dimensions
-     * @deprecated You should be using the media player to handle resizing
-     * @see me.brandonli.mcav.media.player.attachable.DimensionAttachableCallback for resizing media using the player
-     * @return the builder instance for chaining
-     */
-    @Deprecated
-    public T resize(final boolean resize) {
-      this.resize = resize;
-      return this.self();
-    }
-
-    /**
-     * Sets the viewers of this map configuration.
-     *
-     * @param viewers the viewers to set
-     * @return the builder instance for chaining
-     */
-    public T viewers(final Collection<UUID> viewers) {
-      this.viewers = viewers;
-      return this.self();
-    }
-
-    /**
-     * Sets the map ID of this configuration.
-     *
-     * @param map the map ID, which must be non-negative
-     * @return the builder instance for method chaining
-     */
-    public T map(final int map) {
-      this.map = map;
-      return this.self();
-    }
-
-    /**
-     * Sets the map screen block width of this configuration.
-     *
-     * @param mapBlockWidth the block width of the map screen
-     * @return the builder instance for method chaining
-     */
-    public T mapBlockWidth(final int mapBlockWidth) {
-      this.mapBlockWidth = mapBlockWidth;
-      return this.self();
-    }
-
-    /**
-     * Sets the map screen block height of this configuration.
-     *
-     * @param mapBlockHeight the block height of the map screen
-     * @return the builder instance for method chaining
-     */
-    public T mapBlockHeight(final int mapBlockHeight) {
-      this.mapBlockHeight = mapBlockHeight;
-      return this.self();
-    }
-
-    /**
-     * Sets the map screen width resolution in pixels.
-     *
-     * @param mapWidthResolution the pixel width resolution of the map screen
-     * @return the builder instance for chaining additional configuration
-     */
-    public T mapWidthResolution(final int mapWidthResolution) {
-      this.mapWidthResolution = mapWidthResolution;
-      return this.self();
-    }
-
-    /**
-     * Sets the map screen height resolution in pixels.
-     *
-     * @param mapHeightResolution the pixel height resolution of the map screen
-     * @return the builder instance for chaining additional configuration
-     */
-    public T mapHeightResolution(final int mapHeightResolution) {
-      this.mapHeightResolution = mapHeightResolution;
-      return this.self();
-    }
-
-    /**
-     * Builds the map configuration.
-     *
-     * @return a new instance of MapConfiguration
-     */
-    public MapConfiguration build() {
-      Preconditions.checkArgument(this.map >= 0, "Map ID must be non-negative");
-      Preconditions.checkArgument(this.mapBlockWidth > 0, "Map block width must be positive");
-      Preconditions.checkArgument(this.mapBlockHeight > 0, "Map block height must be positive");
-      Preconditions.checkNotNull(this.viewers);
-      this.mapWidthResolution = this.mapWidthResolution == 0 ? 128 * this.mapBlockWidth : this.mapWidthResolution;
-      this.mapHeightResolution = this.mapHeightResolution == 0 ? 128 * this.mapBlockHeight : this.mapHeightResolution;
-      return new MapConfiguration(this);
-    }
   }
 }

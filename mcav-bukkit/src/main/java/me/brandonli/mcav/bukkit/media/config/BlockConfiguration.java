@@ -17,161 +17,104 @@
  */
 package me.brandonli.mcav.bukkit.media.config;
 
-import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.UUID;
+import me.brandonli.mcav.bukkit.media.image.BlockImage;
+import me.brandonli.mcav.bukkit.media.result.BlockResult;
 import org.bukkit.Location;
 
 /**
- * Represents a configuration for block related prototypes.
+ * Describes a wall of blocks that shows an image, for use with {@link BlockImage} and {@link BlockResult}.
+ *
+ * <p>Every pixel becomes one block. The wall stands upright along the x axis, is centered horizontally on the
+ * configured position, and grows upward from it. Blocks are sent as fake block changes, so the world is never
+ * modified, and the original blocks are shown again when the display is released.
+ *
+ * <p>The viewers collection is not copied. It is read for every frame, so a concurrent collection can be passed
+ * to add or remove viewers while media is playing.
+ *
+ * <p>The position is retained by reference. Finish setting it before creating the display and do not
+ * mutate it while rendering. {@link #getPosition()} returns that same mutable location.
+ *
+ * <p>This class is immutable and thread-safe, except for the viewer collection and the position, which it shares with
+ * the caller instead of copying.
+ *
+ * {@snippet :
+ * final int blockWidth = 64;
+ * final int blockHeight = 36;
+ * final BlockConfigurationBuilder builder = BlockConfiguration.builder();
+ * final BlockConfiguration configuration = builder
+ *   .viewers(viewers)
+ *   .position(position)
+ *   .blockWidth(blockWidth)
+ *   .blockHeight(blockHeight)
+ *   .build();
+ * }
+ *
+ * @since 1.0.0
  */
-public class BlockConfiguration {
+public final class BlockConfiguration {
 
   private final Collection<UUID> viewers;
   private final int blockWidth;
   private final int blockHeight;
   private final Location position;
 
-  private BlockConfiguration(final BlockConfiguration.Builder<?> builder) {
-    this.viewers = builder.viewers;
-    this.blockWidth = builder.blockWidth;
-    this.blockHeight = builder.blockHeight;
-    this.position = builder.position;
+  BlockConfiguration(final Collection<UUID> viewers, final int blockWidth, final int blockHeight, final Location position) {
+    this.viewers = viewers;
+    this.blockWidth = blockWidth;
+    this.blockHeight = blockHeight;
+    this.position = position;
   }
 
   /**
-   * Gets the viewers of this block configuration.
+   * Creates a new builder for a block configuration.
    *
-   * @return the viewers
+   * @return a new builder
+   * @since 1.0.0
+   */
+  public static BlockConfigurationBuilder builder() {
+    return new DefaultBlockConfigurationBuilder();
+  }
+
+  /**
+   * Returns the players who see the block wall.
+   *
+   * @return the original mutable-or-immutable collection supplied to the builder, without a copy; use a
+   *         concurrent collection if another thread changes membership during rendering
+   * @since 1.0.0
    */
   public Collection<UUID> getViewers() {
     return this.viewers;
   }
 
   /**
-   * Gets the width of the block in blocks.
+   * Returns the width of the wall in blocks.
    *
-   * @return the block width
+   * @return the width in blocks
+   * @since 1.0.0
    */
   public int getBlockWidth() {
     return this.blockWidth;
   }
 
   /**
-   * Gets the height of the block in blocks.
+   * Returns the height of the wall in blocks.
    *
-   * @return the block height
+   * @return the height in blocks
+   * @since 1.0.0
    */
   public int getBlockHeight() {
     return this.blockHeight;
   }
 
   /**
-   * Gets the position of the block.
+   * Returns the bottom center of the wall.
    *
-   * @return the position
+   * @return the original location supplied to the builder, without a defensive copy
+   * @since 1.0.0
    */
   public Location getPosition() {
     return this.position;
-  }
-
-  /**
-   * Block configuration builder abstraction.
-   */
-  public static final class BlockResultBuilder extends BlockConfiguration.Builder<BlockConfiguration.BlockResultBuilder> {
-
-    BlockResultBuilder() {
-      // no-op
-    }
-
-    @Override
-    protected BlockConfiguration.BlockResultBuilder self() {
-      return this;
-    }
-  }
-
-  /**
-   * Creates a new block configuration builder.
-   *
-   * @return a new block configuration builder
-   */
-  public static BlockConfiguration.Builder<?> builder() {
-    return new BlockConfiguration.BlockResultBuilder();
-  }
-
-  /**
-   * Abstract builder for block configurations.
-   *
-   * @param <T> the type of the builder
-   */
-  public abstract static class Builder<T extends BlockConfiguration.Builder<T>> {
-
-    private Collection<UUID> viewers;
-    private int blockWidth;
-    private int blockHeight;
-    private Location position;
-
-    Builder() {
-      // no-op
-    }
-
-    abstract T self();
-
-    /**
-     * Sets the viewers of this block configuration.
-     *
-     * @param viewers the viewers to set
-     * @return the builder instance for chaining
-     */
-    public T viewers(final Collection<UUID> viewers) {
-      this.viewers = viewers;
-      return this.self();
-    }
-
-    /**
-     * Sets the position of this block configuration.
-     *
-     * @param position the position to set
-     * @return the builder instance for chaining
-     */
-    public T position(final Location position) {
-      this.position = position;
-      return this.self();
-    }
-
-    /**
-     * Sets the width of the configuration in blocks.
-     *
-     * @param blockWidth the block width to set
-     * @return the builder instance for chaining
-     */
-    public T blockWidth(final int blockWidth) {
-      this.blockWidth = blockWidth;
-      return this.self();
-    }
-
-    /**
-     * Sets the height of the configuration in blocks.
-     *
-     * @param blockHeight the block height to set
-     * @return the builder instance for chaining
-     */
-    public T blockHeight(final int blockHeight) {
-      this.blockHeight = blockHeight;
-      return this.self();
-    }
-
-    /**
-     * Builds the block configuration.
-     *
-     * @return a new instance of BlockConfiguration
-     */
-    public BlockConfiguration build() {
-      Preconditions.checkArgument(this.blockWidth > 0, "Map block width must be positive");
-      Preconditions.checkArgument(this.blockHeight > 0, "Map block height must be positive");
-      Preconditions.checkNotNull(this.viewers);
-      Preconditions.checkNotNull(this.position);
-      return new BlockConfiguration(this);
-    }
   }
 }

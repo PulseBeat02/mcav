@@ -17,56 +17,37 @@
  */
 package me.brandonli.mcav.media.player.metadata;
 
+import com.google.common.base.Preconditions;
+import me.brandonli.mcav.media.player.pipeline.filter.audio.AudioFilter;
+
 /**
- * Represents metadata specific to audio files or streams.
+ * Properties of an audio stream as decoded. Note that the audio pipeline always receives samples converted to the
+ * format described by {@link AudioFilter}; this metadata describes the source.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface OriginalAudioMetadata extends OriginalMetadata {
   /**
-   * Retrieves the audio bitrate of the audio file or stream in raw bits per second.
+   * The value of a property the source does not report.
    *
-   * @return the audio bitrate as an integer value in raw bits per second.
+   * @since 1.0.0
    */
-  int getAudioBitrate();
+  int UNKNOWN = -1;
 
   /**
-   * Retrieves the audio sample rate in hertz (Hz).
+   * Creates metadata.
    *
-   * @return the audio sample rate in Hz
-   */
-  int getAudioSampleRate();
-
-  /**
-   * Retrieves the number of audio channels in the audio metadata.
-   *
-   * @return the number of audio channels, where a value of 1 represents mono,
-   * 2 represents stereo, and higher values indicate the presence of
-   * multiple channels.
-   */
-  int getAudioChannels();
-
-  /**
-   * Retrieves the audio codec used for encoding the audio data.
-   *
-   * @return the audio codec as a string
-   */
-  String getAudioCodec();
-
-  /**
-   * Retrieves the sampling format of the audio data.
-   *
-   * @return the sampling format as an integer value
-   */
-  int getSamplingFormat();
-
-  /**
-   * Creates a new instance of {@code AudioMetadata} with the specified audio properties.
-   *
-   * @param codec           the audio codec used for encoding the audio data
-   * @param audioBitrate    the audio bitrate in bits per second
-   * @param audioSampleRate the audio sample rate in hertz
-   * @param audioChannels   the number of audio channels
-   * @param samplingFormat  the sampling format of the audio data
-   * @return a new {@code AudioMetadata} instance containing the specified audio properties
+   * @param codec           the name of the codec, such as {@code aac}
+   * @param audioBitrate    the bitrate in bits per second, or {@link #UNKNOWN}
+   * @param audioSampleRate the strictly positive sample rate in hertz
+   * @param audioChannels   the strictly positive number of channels
+   * @param samplingFormat  the FFmpeg sample format identifier, or {@link #UNKNOWN}
+   * @return the metadata
+   * @throws IllegalArgumentException if the sample rate or channel count is not positive
+   * @throws NullPointerException     if {@code codec} is null
+   * @since 1.0.0
    */
   static OriginalAudioMetadata of(
     final String codec,
@@ -75,6 +56,50 @@ public interface OriginalAudioMetadata extends OriginalMetadata {
     final int audioChannels,
     final int samplingFormat
   ) {
-    return new OriginalAudioMetadataImpl(codec, audioBitrate, audioSampleRate, audioChannels, samplingFormat);
+    Preconditions.checkNotNull(codec, "Codec must not be null!");
+    Preconditions.checkArgument(audioSampleRate > 0, "Sample rate %s must be positive!", audioSampleRate);
+    Preconditions.checkArgument(audioChannels > 0, "Channel count %s must be positive!", audioChannels);
+
+    return new DefaultOriginalAudioMetadata(codec, audioBitrate, audioSampleRate, audioChannels, samplingFormat);
   }
+
+  /**
+   * Returns the bitrate of the audio stream.
+   *
+   * @return the bitrate in bits per second, or {@link #UNKNOWN}
+   * @since 1.0.0
+   */
+  int getAudioBitrate();
+
+  /**
+   * Returns the sample rate of the audio stream.
+   *
+   * @return the sample rate in hertz
+   * @since 1.0.0
+   */
+  int getAudioSampleRate();
+
+  /**
+   * Returns the number of channels of the audio stream.
+   *
+   * @return the channel count
+   * @since 1.0.0
+   */
+  int getAudioChannels();
+
+  /**
+   * Returns the name of the codec of the audio stream.
+   *
+   * @return the codec name
+   * @since 1.0.0
+   */
+  String getAudioCodec();
+
+  /**
+   * Returns the FFmpeg sample format identifier of the audio stream.
+   *
+   * @return the sample format, or {@link #UNKNOWN}
+   * @since 1.0.0
+   */
+  int getSamplingFormat();
 }

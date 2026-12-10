@@ -1,0 +1,97 @@
+/*
+ * This file is part of mcav, a media playback library for Java
+ * Copyright (C) Brandon Li <https://brandonli.me/>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+package me.brandonli.mcav.bukkit.media.mcv2;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import net.jqwik.api.constraints.IntRange;
+
+final class Mcv2LinkPropertyTest {
+
+  private static final String SEED = "20260926";
+
+  @Provide
+  Arbitrary<List<Step>> streams() {
+    final Arbitrary<Step> step = Combinators.combine(
+      Arbitraries.integers()
+        .between(0, 9)
+        .map(index -> index == 0),
+      Arbitraries.integers().between(0, 400),
+      Arbitraries.integers().between(0, 500)
+    ).as(Step::new);
+    return step.list().ofMinSize(1).ofMaxSize(200);
+  }
+
+  @Property(seed = SEED, tries = 400)
+  boolean shouldSendOnlyFramesTheViewerCanDecode(
+    @ForAll("streams") final List<Step> steps,
+    @ForAll @IntRange(min = 0, max = 1000) final int limit,
+    @ForAll final boolean fromKeyframe
+  ) {
+    final Mcv2Link link = new Mcv2Link(limit);
+    link.open();
+    long lastKeyframeSent = -1;
+    long lastKey = -1;
+    long outstanding = 0;
+    final List<Long> inFlight = new ArrayList<>();
+    for (int id = 0; id < steps.size(); id++) {
+      final Step step = steps.get(id);
+      long budget = step.drained();
+      while (!inFlight.isEmpty() && inFlight.get(0) <= budget) {
+        final long bytes = inFlight.remove(0);
+        budget -= bytes;
+        outstanding -= bytes;
+        link.releaseBacklog(bytes);
+      }
+      final boolean isKeyframe = id == 0 || step.isKeyframe();
+      final long reference = isKeyframe ? id : fromKeyframe ? lastKey : id - 1;
+      if (isKeyframe) {
+        lastKey = id;
+      }
+      final boolean over = outstanding > (isKeyframe ? Mcv2Link.allowance(limit) : limit);
+      final boolean decodable = isKeyframe || reference == lastKeyframeSent;
+      final Mcv2FrameKind kind = isKeyframe ? Mcv2FrameKind.KEYFRAME : Mcv2FrameKind.PREDICTED;
+      final boolean sent = link.offer(id, reference, kind, step.bytes());
+      final boolean expectedSent = !over && decodable;
+      if (sent != expectedSent) {
+        return false;
+      }
+
+      if (sent && isKeyframe) {
+        lastKeyframeSent = id;
+      }
+      if (sent) {
+        outstanding += step.bytes();
+        inFlight.add((long) step.bytes());
+      }
+      if (link.getBacklog() != outstanding) {
+        return false;
+      }
+    }
+
+    return link.getSent() + link.getBehind() + link.getUndecodable() == steps.size();
+  }
+
+  private record Step(boolean isKeyframe, int bytes, int drained) {}
+}

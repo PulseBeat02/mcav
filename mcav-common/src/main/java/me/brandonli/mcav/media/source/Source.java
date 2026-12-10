@@ -18,35 +18,51 @@
 package me.brandonli.mcav.media.source;
 
 /**
- * Represents a general abstraction of a resource.
+ * Something a player can play: a file, a URI, a capture device, a raw FFmpeg input, or frames supplied by code.
+ *
+ * <p>Sources describe inputs without opening decoder resources. File, URI, device and direct FFmpeg sources are
+ * immutable; frame sources can retain stateful suppliers. Resource-based players open the
+ * {@link #getResource() resource string}, while generated sources expose frames to a compatible player. Create sources with the static
+ * factories of the subtypes, such as {@link me.brandonli.mcav.media.source.file.FileSource#path(java.nio.file.Path)}
+ * or {@link me.brandonli.mcav.media.source.uri.UriSource#uri(java.net.URI)}, or detect the right type from a
+ * string with {@link SourceDetectionHelper}.
+ *
+ * <p>The sources of this library are thread-safe; frame sources are as thread-safe as their suppliers.
+ *
+ * @since 1.0.0
  */
 public interface Source {
   /**
-   * Retrieves the resource associated with the source.
+   * Returns the resource description, such as a file path, a URI, or a device index. Generated and specialized
+   * sources may return a diagnostic string that cannot be opened by an arbitrary backend.
    *
-   * @return the resource as a string, representing its location or identifier.
+   * @return the resource string
+   * @since 1.0.0
    */
   String getResource();
 
   /**
-   * Retrieves the name of the source.
+   * Returns a short name of the source type, such as {@code file} or {@code uri}, for log messages.
    *
-   * @return the name of the source as a {@code String}.
+   * @return the type name
+   * @since 1.0.0
    */
   String getName();
 
   /**
-   * Determines if the source is static.
+   * Returns whether the source is classified as static, as opposed to a URI, device or generated frames.
+   * This does not probe its actual duration or whether the selected decoder supports seeking.
    *
-   * @return {@code true} if the source is static; {@code false} otherwise.
+   * @return true for files and similar finite media
+   * @since 1.0.0
    */
   boolean isStatic();
 
   /**
-   * Determines whether the source is dynamic. A dynamic source is the opposite of
-   * a static source, meaning that its state or content can change over time.
+   * Returns whether the source is a live or endless stream, the opposite of {@link #isStatic()}.
    *
-   * @return {@code true} if the source is dynamic; {@code false} otherwise.
+   * @return true for streams, devices, and generated frames
+   * @since 1.0.0
    */
   default boolean isDynamic() {
     return !this.isStatic();

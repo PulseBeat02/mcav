@@ -17,38 +17,79 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm;
 
+import com.google.common.base.Preconditions;
+import me.brandonli.mcav.media.image.ImageBuffer;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.DitherPalette;
-import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.MapPalette;
 
 /**
- * An abstract base class representing a general implementation of a dithering
- * algorithm.
+ * The base class of dithering algorithms, which holds the palette and validates inputs.
+ *
+ * <p>The base class keeps no mutable state; each subclass states its own thread safety.
+ *
+ * @since 1.0.0
  */
 public abstract class AbstractDitherAlgorithm implements DitherAlgorithm {
 
   private final DitherPalette palette;
 
   /**
-   * Constructs an instance of the {@code AbstractDitherAlgorithm} class with the given palette.
+   * Creates a new algorithm for the specified palette.
    *
-   * @param palette the {@code Palette} object representing the color palette to be used
-   *                during the dithering process. This palette provides the color set
-   *                against which pixel colors will be approximated.
+   * @param palette the palette to reduce images to
+   * @throws NullPointerException if {@code palette} is null
+   * @since 1.0.0
    */
-  public AbstractDitherAlgorithm(final DitherPalette palette) {
+  protected AbstractDitherAlgorithm(final DitherPalette palette) {
+    Preconditions.checkNotNull(palette, "Palette must not be null!");
+
     this.palette = palette;
   }
 
   /**
-   * Constructs an instance of {@code AbstractDitherAlgorithm} using a default color
-   * palette.
+   * Creates a new algorithm for the Minecraft map palette.
+   *
+   * @since 1.0.0
    */
-  public AbstractDitherAlgorithm() {
-    this(new MapPalette());
+  protected AbstractDitherAlgorithm() {
+    this(DitherPalette.DEFAULT_MAP_PALETTE);
   }
 
   /**
-   * {@inheritDoc}
+   * Validates the arguments of {@link #dither(int[], int)}.
+   *
+   * @param buffer the pixels
+   * @param width  the width of the image
+   * @throws IllegalArgumentException if width is not positive or does not divide the buffer length
+   * @throws NullPointerException     if {@code buffer} is null
+   * @since 1.0.0
+   */
+  protected static void checkBuffer(final int[] buffer, final int width) {
+    Preconditions.checkNotNull(buffer, "Buffer must not be null!");
+    Preconditions.checkArgument(width > 0, "Width must be positive!");
+    Preconditions.checkArgument(
+      buffer.length % width == 0,
+      "Buffer length %s must be a multiple of the width %s of a row!",
+      buffer.length,
+      width
+    );
+  }
+
+  /**
+   * Validates the argument of {@link #ditherIntoBytes(ImageBuffer)}.
+   *
+   * @param image the image
+   * @throws NullPointerException if {@code image} is null
+   * @since 1.0.0
+   */
+  protected static void checkImage(final ImageBuffer image) {
+    Preconditions.checkNotNull(image, "Image must not be null!");
+  }
+
+  /**
+   * Returns the palette this algorithm was built with.
+   *
+   * @return the palette
+   * @since 1.0.0
    */
   @Override
   public DitherPalette getPalette() {

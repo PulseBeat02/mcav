@@ -17,41 +17,58 @@
  */
 package me.brandonli.mcav.bukkit.hologram;
 
+import java.util.Optional;
 import org.bukkit.entity.TextDisplay;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Represents a video hologram that can be displayed in the game.
+ * The base class of holograms that are backed by a single text display entity. It owns the entity and removes it
+ * when the hologram is killed.
+ *
+ * <p>This class is not thread-safe: use it on the server main thread.
+ *
+ * @since 1.0.0
  */
 public abstract class VideoHologram implements Hologram {
 
   private @Nullable TextDisplay display;
 
-  VideoHologram() {
-    // no-op
-  }
+  VideoHologram() {}
 
   /**
-   * {@inheritDoc}
+   * Removes the display entity from the world.
+   *
+   * @since 1.0.0
    */
   @Override
   public void kill() {
-    if (this.display != null) {
-      this.display.remove();
-      this.display = null;
+    final TextDisplay current = this.display;
+    if (current == null) {
+      return;
     }
+
+    current.remove();
+    this.display = null;
   }
 
   /**
-   * {@inheritDoc}
+   * Returns the display entity of this hologram.
+   *
+   * @return the display entity, or empty if the hologram is not spawned
+   * @since 1.0.0
    */
   @Override
-  public @Nullable TextDisplay getDisplay() {
-    return this.display;
+  public Optional<TextDisplay> getDisplay() {
+    return Optional.ofNullable(this.display);
   }
 
   /**
-   * {@inheritDoc}
+   * Replaces the display entity of this hologram. The previous entity is not removed. The caller must remove any
+   * replaced or detached entity. A non-null replacement becomes owned by this hologram and is removed by
+   * {@link #kill()}.
+   *
+   * @param display the display entity, or null to detach the hologram from its entity
+   * @since 1.0.0
    */
   @Override
   public void setDisplay(final @Nullable TextDisplay display) {

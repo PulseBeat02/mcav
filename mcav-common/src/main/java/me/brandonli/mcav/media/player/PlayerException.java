@@ -18,32 +18,42 @@
 package me.brandonli.mcav.media.player;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * An exception that is thrown when there is an error related to the player.
+ * Thrown when a player cannot open, decode, or control its media, for example because the media cannot be reached, an
+ * audio device cannot be opened, or a remote server refuses the connection.
+ *
+ * <p>This is an {@link MCAVException}: the failures it reports come from the media, the network, or the
+ * machine, not from calling a player in the wrong state, so neither {@link IllegalStateException} nor
+ * {@link IllegalArgumentException} would describe them. Callers that can recover, for example by trying another
+ * source, catch it explicitly; everyone else can let it propagate like any other unchecked exception.
+ *
+ * @since 1.0.0
  */
-public class PlayerException extends AssertionError {
+public final class PlayerException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = 5422221049222805060L;
 
   /**
-   * Constructs a new PlayerException with the specified detail message.
+   * Creates an exception with a detail message and no cause.
    *
-   * @param message the detail message
+   * @param message the detail message describing what the player could not do
+   * @since 1.0.0
    */
-  public PlayerException(final @Nullable String message) {
+  public PlayerException(final String message) {
     super(message);
   }
 
   /**
-   * Constructs a new PlayerException with the specified detail message and cause.
+   * Creates an exception with a detail message and the failure that caused it.
    *
-   * @param message the detail message
-   * @param cause the cause of the exception
+   * @param message the detail message describing what the player could not do
+   * @param cause   the underlying failure
+   * @since 1.0.0
    */
-  public PlayerException(final @Nullable String message, final @Nullable Throwable cause) {
+  public PlayerException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

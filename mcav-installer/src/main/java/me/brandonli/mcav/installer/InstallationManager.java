@@ -17,32 +17,42 @@
  */
 package me.brandonli.mcav.installer;
 
+import static java.util.Objects.requireNonNull;
+
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.*;
-import java.util.concurrent.*;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
-import org.apache.maven.repository.internal.MavenRepositorySystemUtils;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.checkerframework.checker.initialization.qual.UnderInitialization;
-import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.artifact.Artifact;
 import org.eclipse.aether.artifact.DefaultArtifact;
 import org.eclipse.aether.collection.CollectRequest;
 import org.eclipse.aether.graph.Dependency;
-import org.eclipse.aether.repository.LocalRepository;
 import org.eclipse.aether.repository.RemoteRepository;
+import org.eclipse.aether.repository.RepositoryPolicy;
 import org.eclipse.aether.resolution.ArtifactResult;
 import org.eclipse.aether.resolution.DependencyRequest;
 import org.eclipse.aether.resolution.DependencyResolutionException;
 import org.eclipse.aether.resolution.DependencyResult;
 import org.eclipse.aether.supplier.RepositorySystemSupplier;
+import org.eclipse.aether.supplier.SessionBuilderSupplier;
 import org.eclipse.aether.util.filter.ScopeDependencyFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,270 +61,341 @@ final class InstallationManager implements AutoCloseable {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(InstallationManager.class);
 
-  private static final List<RemoteRepository> DEFAULT_REPOSITORIES = Stream.of(
-    "https://repo.maven.apache.org/maven2/",
-    "https://repo.brandonli.me/snapshots",
-    "https://maven.google.com/",
-    "https://repo.papermc.io/repository/maven-public/",
-    "https://oss.sonatype.org/content/repositories/snapshots",
-    "https://s01.oss.sonatype.org/content/repositories/snapshots/",
-    "https://hub.spigotmc.org/nexus/content/repositories/snapshots/",
-    "https://repo.codemc.io/repository/maven-releases/"
-  )
-    .map(InstallationManager::newDefaultRepository)
-    .toList();
+  static final List<RemoteRepository> REPOSITORIES = createDefaultRepositories();
 
-  private static final String MCAV_COMMON_GROUP_ID = "me.brandonli";
-  private static final String MCAV_VERSION = "1.0.0-SNAPSHOT";
+  static final List<String> OBSOLETE_FILE_NAMES = List.of("hash.properties", "hashes.properties");
 
-  private static final String HASH_FILE_NAME = "hash.properties";
-  private static final int CONNECTION_TIMEOUT_MS = 30_000;
-  private static final int REQUEST_TIMEOUT_MS = 60_000;
-  private static final int MAX_RETRIES = 3;
-  private static final long RETRY_DELAY_MS = 2_000;
+  private static final String COMPILE_SCOPE = "compile";
+  private static final String RUNTIME_SCOPE = "runtime";
+  private static final List<String> CLASSPATH_SCOPES = List.of(COMPILE_SCOPE, RUNTIME_SCOPE);
+  private static final List<String> EXCLUDED_SCOPES = List.of();
 
-  private static RemoteRepository newDefaultRepository(final String url) {
-    final UUID random = UUID.randomUUID();
-    final String raw = random.toString();
-    final String name = String.format("repo-%s", raw);
-    return new RemoteRepository.Builder(name, "default", url).build();
+  private static final String JAR_EXTENSION = "jar";
+  private static final String PART_SUFFIX = ".part";
+
+  private static final Pattern ARTIFACT_ID = Pattern.compile("(?!\\.{1,2}$)[A-Za-z0-9_.-]+");
+
+  private static final String CENTRAL_ID = "central";
+  private static final String CENTRAL_URL = "https://repo.maven.apache.org/maven2/";
+  private static final String SNAPSHOTS_ID = "brandonli-snapshots";
+  private static final String SNAPSHOTS_URL = "https://repo.brandonli.me/snapshots/";
+  private static final String PAPER_ID = "papermc";
+  private static final String PAPER_URL = "https://repo.papermc.io/repository/maven-public/";
+  private static final String GOOGLE_ID = "google";
+  private static final String GOOGLE_URL = "https://maven.google.com/";
+  private static final String CODEMC_ID = "codemc-releases";
+  private static final String CODEMC_URL = "https://repo.codemc.io/repository/maven-releases/";
+  private static final String REPOSITORY_LAYOUT = "default";
+  private static final boolean REPOSITORY_ENABLED = true;
+
+  private static final String USER_HOME_PROPERTY = "user.home";
+  private static final String MAVEN_FOLDER = ".m2";
+  private static final String LOCAL_REPOSITORY_FOLDER = "repository";
+
+  private static final String CONNECT_TIMEOUT_KEY = "aether.connector.connectTimeout";
+  private static final String REQUEST_TIMEOUT_KEY = "aether.connector.requestTimeout";
+  private static final int CONNECT_TIMEOUT_MILLISECONDS = 30_000;
+  private static final int REQUEST_TIMEOUT_MILLISECONDS = 120_000;
+
+  private static final String COPY_THREAD_NAME = "mcav-installer";
+  private static final int MINIMUM_COPY_THREADS = 1;
+  private static final int MAXIMUM_COPY_THREADS = 8;
+  private static final long SHUTDOWN_TIMEOUT_MILLISECONDS = 10_000;
+
+  private final RepositorySystem system;
+  private final RepositorySystemSession.CloseableSession session;
+  private final Path folder;
+  private final List<RemoteRepository> repositories;
+  private final ExecutorService executor;
+
+  InstallationManager(final Path folder) {
+    final Path localRepository = defaultLocalRepository();
+    this(folder, REPOSITORIES, localRepository);
   }
 
-  private final RepositorySystem repositorySystem;
-  private final RepositorySystemSession repositorySystemSession;
-  private final Path downloadPath;
-  private final ExecutorService downloadExecutor;
-  private final Properties artifactHashes;
+  InstallationManager(final Path folder, final List<RemoteRepository> repositories, final Path localRepository) {
+    final RepositorySystemSupplier supplier = new RepositorySystemSupplier();
+    this.folder = folder;
+    this.repositories = List.copyOf(repositories);
+    this.system = supplier.get();
+    this.session = this.createSession(this.system, localRepository);
 
-  InstallationManager(final Path downloadPath) {
-    final RepositorySystemSupplier repositorySystemSupplier = new RepositorySystemSupplier();
-    this.downloadPath = downloadPath;
-    this.repositorySystem = repositorySystemSupplier.get();
-    this.repositorySystemSession = this.createSession(this.repositorySystem);
-    this.downloadExecutor = this.createDownloadExecutor();
-    this.artifactHashes = this.loadArtifactHashes(downloadPath);
-  }
-
-  private Collection<Path> getAllJars() {
-    try (final Stream<Path> paths = Files.walk(this.downloadPath)) {
-      return paths.filter(this::isJarFile).collect(Collectors.toUnmodifiableSet());
-    } catch (final IOException e) {
-      throw new InstallationError(e.getMessage(), e);
-    }
-  }
-
-  private boolean isJarFile(final Path path) {
-    final String name = IOUtils.getFileName(path);
-    return Files.isRegularFile(path) && name.endsWith(".jar");
-  }
-
-  private ExecutorService createDownloadExecutor(@UnderInitialization InstallationManager this) {
     final Runtime runtime = Runtime.getRuntime();
-    final int availableProcessors = runtime.availableProcessors();
-    return Executors.newFixedThreadPool(availableProcessors);
+    final int processors = runtime.availableProcessors();
+    final int threads = Math.clamp(processors, MINIMUM_COPY_THREADS, MAXIMUM_COPY_THREADS);
+    this.executor = Executors.newFixedThreadPool(threads, InstallationManager::createCopyThread);
   }
 
-  public Collection<Path> downloadDependencies(final me.brandonli.mcav.installer.Artifact artifact) {
-    try {
-      final String artifactId = artifact.getArtifactId();
-      final Path folderPath = this.downloadPath.resolve(artifactId);
-      final Collection<Artifact> artifacts = this.findTransitiveDependencies(artifactId);
-      final CompletableFuture<Void> future = this.saveArtifactsAsync(artifacts, folderPath);
-      future.get();
-    } catch (final DependencyResolutionException | IOException | ExecutionException e) {
-      throw new InstallationError(e.getMessage(), e);
-    } catch (final InterruptedException e) {
-      final Thread current = Thread.currentThread();
-      current.interrupt();
-      throw new InstallationError(e.getMessage(), e);
+  private static Path defaultLocalRepository() {
+    final @Nullable String userHome = System.getProperty(USER_HOME_PROPERTY);
+    final String home = requireNonNull(userHome); // checker framework
+    return Path.of(home, MAVEN_FOLDER, LOCAL_REPOSITORY_FOLDER);
+  }
+
+  private RepositorySystemSession.CloseableSession createSession(
+    @UnderInitialization InstallationManager this,
+    final RepositorySystem system,
+    final Path localRepository
+  ) {
+    final Map<String, String> systemProperties = copySystemProperties();
+    final Map<String, String> configurationProperties = new HashMap<>();
+    final String connectTimeout = String.valueOf(CONNECT_TIMEOUT_MILLISECONDS);
+    final String requestTimeout = String.valueOf(REQUEST_TIMEOUT_MILLISECONDS);
+    configurationProperties.put(CONNECT_TIMEOUT_KEY, connectTimeout);
+    configurationProperties.put(REQUEST_TIMEOUT_KEY, requestTimeout);
+
+    final SessionBuilderSupplier builderSupplier = new SessionBuilderSupplier(system);
+    final RepositorySystemSession.SessionBuilder builder = builderSupplier.get();
+    builder.withLocalRepositoryBaseDirectories(localRepository);
+    builder.setSystemProperties(systemProperties);
+    builder.setConfigProperties(configurationProperties);
+    return builder.build();
+  }
+
+  static Map<String, String> copySystemProperties() {
+    final Map<String, String> systemProperties = new HashMap<>();
+    final Properties jvmProperties = System.getProperties();
+    final Set<String> names = jvmProperties.stringPropertyNames();
+    for (final String name : names) {
+      final String value = jvmProperties.getProperty(name, "");
+      systemProperties.put(name, value);
     }
-    return this.getAllJars();
+
+    return systemProperties;
   }
 
-  private Collection<Artifact> findTransitiveDependencies(final String artifactId) throws DependencyResolutionException {
-    final CollectRequest collectRequest = this.createCollectRequest(artifactId);
-    final DependencyRequest dependencyRequest = this.createDependencyRequest(collectRequest);
-    final DependencyResult dependencyResult = this.repositorySystem.resolveDependencies(this.repositorySystemSession, dependencyRequest);
-    final List<ArtifactResult> artifactResults = dependencyResult.getArtifactResults();
-    final int size = artifactResults.size();
-    final String msg = String.format("Resolved %d dependencies for %s", size, artifactId);
-    LOGGER.info(msg);
-
-    return dependencyResult
-      .getArtifactResults()
-      .stream()
-      .filter(ArtifactResult::isResolved)
-      .map(ArtifactResult::getArtifact)
-      .collect(Collectors.toList());
+  static Thread createCopyThread(final Runnable runnable) {
+    final Thread thread = new Thread(runnable, COPY_THREAD_NAME);
+    thread.setDaemon(true);
+    return thread;
   }
 
-  private DependencyRequest createDependencyRequest(final CollectRequest collectRequest) {
-    final List<String> scopes = List.of("compile", "runtime");
-    final ScopeDependencyFilter filter = new ScopeDependencyFilter(scopes, Collections.emptyList());
-    final DependencyRequest dependencyRequest = new DependencyRequest();
-    dependencyRequest.setCollectRequest(collectRequest);
-    dependencyRequest.setFilter(filter);
-
-    return dependencyRequest;
+  private static List<RemoteRepository> createDefaultRepositories() {
+    final RemoteRepository central = createRepository(CENTRAL_ID, CENTRAL_URL);
+    final RemoteRepository snapshots = createRepository(SNAPSHOTS_ID, SNAPSHOTS_URL);
+    final RemoteRepository paper = createRepository(PAPER_ID, PAPER_URL);
+    final RemoteRepository google = createRepository(GOOGLE_ID, GOOGLE_URL);
+    final RemoteRepository codemc = createRepository(CODEMC_ID, CODEMC_URL);
+    return List.of(central, snapshots, paper, google, codemc);
   }
 
-  private CollectRequest createCollectRequest(final String artifactId) {
-    final Artifact artifact = new DefaultArtifact(
-      InstallationManager.MCAV_COMMON_GROUP_ID,
-      artifactId,
-      "",
-      "jar",
-      InstallationManager.MCAV_VERSION
+  static RemoteRepository createRepository(final String id, final String url) {
+    final RemoteRepository.Builder builder = new RemoteRepository.Builder(id, REPOSITORY_LAYOUT, url);
+    final RepositoryPolicy policy = new RepositoryPolicy(
+      REPOSITORY_ENABLED,
+      RepositoryPolicy.UPDATE_POLICY_DAILY,
+      RepositoryPolicy.CHECKSUM_POLICY_FAIL
     );
-    final CollectRequest collectRequest = new CollectRequest();
-    final Dependency dependency = new Dependency(artifact, "compile");
-    collectRequest.setRoot(dependency);
-    collectRequest.setRepositories(InstallationManager.DEFAULT_REPOSITORIES);
-
-    return collectRequest;
+    builder.setPolicy(policy);
+    return builder.build();
   }
 
   @Override
   public void close() {
-    if (this.downloadExecutor == null || this.downloadExecutor.isShutdown()) {
-      return;
-    }
-    this.downloadExecutor.shutdown();
+    shutdown(this.executor, SHUTDOWN_TIMEOUT_MILLISECONDS);
+    this.session.close();
+    this.system.shutdown();
+  }
+
+  static void shutdown(final ExecutorService executor, final long timeoutMilliseconds) {
+    executor.shutdown();
 
     try {
-      final boolean await = this.downloadExecutor.awaitTermination(10, TimeUnit.SECONDS);
-      if (!await) {
-        this.downloadExecutor.shutdownNow();
+      final boolean terminated = executor.awaitTermination(timeoutMilliseconds, TimeUnit.MILLISECONDS);
+      if (!terminated) {
+        executor.shutdownNow();
       }
-    } catch (final InterruptedException e) {
-      this.downloadExecutor.shutdownNow();
+    } catch (final InterruptedException exception) {
+      executor.shutdownNow();
+
       final Thread current = Thread.currentThread();
       current.interrupt();
     }
   }
 
-  private DefaultRepositorySystemSession createSession(@UnderInitialization InstallationManager this, final RepositorySystem system) {
-    final Properties properties = this.getProperties();
-    @SuppressWarnings("deprecation")
-    final DefaultRepositorySystemSession session = MavenRepositorySystemUtils.newSession();
-    final LocalRepository localRepo = new LocalRepository(System.getProperty("user.home") + "/.m2/repository");
-    session.setLocalRepositoryManager(system.newLocalRepositoryManager(session, localRepo));
-    session.setSystemProperties(properties);
-    session.setConfigProperties(properties);
-    session.setReadOnly();
-
-    return session;
-  }
-
-  private Properties getProperties(@UnderInitialization InstallationManager this) {
-    final Properties properties = new Properties();
-    properties.putAll(System.getProperties());
-    properties.setProperty("aether.connector.connectTimeout", String.valueOf(CONNECTION_TIMEOUT_MS));
-    properties.setProperty("aether.connector.requestTimeout", String.valueOf(REQUEST_TIMEOUT_MS));
-
-    return properties;
-  }
-
-  private Properties loadArtifactHashes(@UnderInitialization InstallationManager this, final Path downloadPath) {
-    final Properties props = new Properties();
-    final Path hashFile = downloadPath.resolve(HASH_FILE_NAME);
-    if (Files.notExists(hashFile)) {
-      return props;
+  List<Path> downloadDependencies(final String groupId, final String artifactId, final String version) {
+    final Matcher matcher = ARTIFACT_ID.matcher(artifactId);
+    final boolean validId = matcher.matches();
+    if (!validId) {
+      final String message = "Artifact id %s must contain only letters, digits, dots, underscores or hyphens!".formatted(artifactId);
+      throw new InstallationException(message);
     }
 
-    try (final InputStream in = Files.newInputStream(hashFile)) {
-      props.load(in);
-      return props;
-    } catch (final IOException e) {
-      throw new InstallationError(e.getMessage(), e);
+    final Path target = this.folder.resolve(artifactId);
+    try {
+      Files.createDirectories(target);
+
+      final List<Artifact> artifacts = this.resolve(groupId, artifactId, version);
+      final List<Path> jars = this.copyAll(artifacts, target);
+      this.deleteObsoleteFiles(this.folder);
+
+      return jars;
+    } catch (final DependencyResolutionException exception) {
+      final String message = "Artifact %s:%s:%s could not be resolved!".formatted(groupId, artifactId, version);
+      throw new InstallationException(message, exception);
+    } catch (final IOException exception) {
+      final String message = "Dependencies of %s could not be copied!".formatted(artifactId);
+      throw new InstallationException(message, exception);
     }
   }
 
-  private void saveArtifactHashes() {
-    final Path hashFile = this.downloadPath.resolve(HASH_FILE_NAME);
-    try (final OutputStream out = Files.newOutputStream(hashFile)) {
-      this.artifactHashes.store(out, "Artifact SHA-256 Hashes");
-    } catch (final IOException e) {
-      throw new InstallationError(e.getMessage(), e);
-    }
+  private List<Artifact> resolve(final String groupId, final String artifactId, final String version) throws DependencyResolutionException {
+    final DependencyRequest request = this.createRequest(groupId, artifactId, version);
+    final DependencyResult result = this.system.resolveDependencies(this.session, request);
+    final List<ArtifactResult> results = result.getArtifactResults();
+    final List<Artifact> artifacts = results.stream().map(this::artifactOf).toList();
+    final int count = artifacts.size();
+    LOGGER.debug("Resolved {} artifacts for {}, copying them.", count, artifactId);
+
+    return artifacts;
   }
 
-  private CompletableFuture<Void> saveArtifactsAsync(final Collection<Artifact> artifacts, final Path folderPath) throws IOException {
-    Files.createDirectories(folderPath);
-    final int size = artifacts.size();
-    final String msg = String.format("Preparing to download %s artifacts", size);
-    LOGGER.info(msg);
+  private DependencyRequest createRequest(final String groupId, final String artifactId, final String version) {
+    final DefaultArtifact root = new DefaultArtifact(groupId, artifactId, JAR_EXTENSION, version);
+    final Dependency dependency = new Dependency(root, RUNTIME_SCOPE);
+    final CollectRequest collect = new CollectRequest();
+    collect.setRoot(dependency);
+    collect.setRepositories(this.repositories);
 
-    final List<CompletableFuture<Void>> downloadFutures = new ArrayList<>();
+    final DependencyRequest request = new DependencyRequest();
+    request.setCollectRequest(collect);
+    final ScopeDependencyFilter filter = new ScopeDependencyFilter(CLASSPATH_SCOPES, EXCLUDED_SCOPES);
+    request.setFilter(filter);
+    return request;
+  }
+
+  private Artifact artifactOf(final ArtifactResult artifactResult) {
+    final Artifact resolved = artifactResult.getArtifact();
+    return requireNonNull(resolved, "Resolved artifacts must be present!");
+  }
+
+  private List<Path> copyAll(final List<Artifact> artifacts, final Path target) throws IOException {
+    final List<Future<Path>> futures = new ArrayList<>();
     for (final Artifact artifact : artifacts) {
-      final String id = artifact.getArtifactId();
-      final String completion = String.format("Downloaded artifact %s", id);
-      final CompletableFuture<Void> future = CompletableFuture.runAsync(
-        () -> this.tryArtifactDownload(artifact, folderPath),
-        this.downloadExecutor
-      ).thenRun(() -> LOGGER.info(completion));
-      downloadFutures.add(future);
+      final Future<Path> future = this.executor.submit(() -> this.copy(artifact, target));
+      futures.add(future);
     }
 
-    return CompletableFuture.allOf(downloadFutures.toArray(new CompletableFuture[0])).thenRun(this::saveArtifactHashes);
+    return awaitAll(futures);
   }
 
-  private void tryArtifactDownload(final Artifact artifact, final Path folderPath) {
-    final Path sourcePath = artifact.getPath();
-    final String name = IOUtils.getFileName(sourcePath);
-    final Path targetPath = folderPath.resolve(name);
+  static List<Path> awaitAll(final List<Future<Path>> futures) throws IOException {
+    final List<Path> jars = new ArrayList<>();
+    for (final Future<Path> future : futures) {
+      final Path jar = awaitJar(future);
+      jars.add(jar);
+    }
+
+    return Collections.unmodifiableList(jars);
+  }
+
+  private static Path awaitJar(final Future<Path> future) throws IOException {
+    try {
+      return future.get();
+    } catch (final InterruptedException exception) {
+      final Thread current = Thread.currentThread();
+      current.interrupt();
+
+      final String message = "Copying the dependencies was interrupted!";
+      throw new IOException(message, exception);
+    } catch (final ExecutionException exception) {
+      final Throwable cause = exception.getCause();
+      if (cause instanceof final IOException ioException) {
+        throw ioException;
+      }
+
+      final String message = "A dependency could not be copied!";
+      throw new IOException(message, cause);
+    }
+  }
+
+  private Path copy(final Artifact artifact, final Path target) throws IOException {
+    final Path resolved = artifact.getPath();
+    final Path source = requireNonNull(resolved, "Resolved artifacts must have a file!");
     final String groupId = artifact.getGroupId();
     final String artifactId = artifact.getArtifactId();
-    final String version = artifact.getVersion();
-    final String artifactKey = String.format("%s:%s:%s", groupId, artifactId, version);
-    try {
-      for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        try {
-          if (this.jarWithHashExists(targetPath, artifactKey, sourcePath)) {
-            return;
-          }
-          this.downloadJar(sourcePath, targetPath, artifactKey);
-          break;
-        } catch (final IOException e) {
-          this.retryArtifactDownload(e, attempt, sourcePath);
-        }
+    final String fileName = IoUtils.getFileName(source);
+    final Path destination = destinationOf(target, groupId, artifactId, fileName);
+
+    // a jar that a running server has loaded must not be rewritten
+    final boolean upToDate = this.hasSameContent(source, destination);
+    if (upToDate) {
+      return destination;
+    }
+
+    final Path parent = destination.getParent();
+    final Path directory = requireNonNull(parent, "Destinations must have a parent folder!");
+    Files.createDirectories(directory);
+
+    final Path partial = destination.resolveSibling(fileName + PART_SUFFIX);
+    this.copyAtomically(source, partial, destination);
+    LOGGER.debug("Copied {} into the installation folder.", artifact);
+
+    return destination;
+  }
+
+  static Path destinationOf(final Path target, final String groupId, final String artifactId, final String fileName) throws IOException {
+    final Path groupFolder = target.resolve(groupId);
+    final Path artifactFolder = groupFolder.resolve(artifactId);
+    final Path destination = artifactFolder.resolve(fileName);
+
+    final Path normalizedTarget = target.normalize();
+    final Path normalizedDestination = destination.normalize();
+    final boolean inside = normalizedDestination.startsWith(normalizedTarget);
+    if (!inside) {
+      final String message = "Jar %s:%s (%s) would land outside %s when copied!".formatted(groupId, artifactId, fileName, target);
+      throw new IOException(message);
+    }
+
+    final boolean keepsItsName = keepsFileName(normalizedTarget, normalizedDestination, fileName);
+    if (!keepsItsName) {
+      final String message = "Jar %s:%s (%s) would not be copied into %s as a file of that name!".formatted(
+        groupId,
+        artifactId,
+        fileName,
+        target
+      );
+      throw new IOException(message);
+    }
+
+    return destination;
+  }
+
+  // A path starts with itself; empty, dot and parent elements must not resolve the jar to a directory.
+  private static boolean keepsFileName(final Path normalizedTarget, final Path normalizedDestination, final String fileName) {
+    final Path destinationName = normalizedDestination.getFileName();
+    final String name = destinationName == null ? "" : destinationName.toString();
+    final boolean isTarget = normalizedDestination.equals(normalizedTarget);
+    return !isTarget && name.equals(fileName);
+  }
+
+  private boolean hasSameContent(final Path source, final Path destination) throws IOException {
+    final boolean exists = Files.isRegularFile(destination);
+    if (!exists) {
+      return false;
+    }
+
+    final long mismatch = Files.mismatch(source, destination);
+    return mismatch == -1L;
+  }
+
+  private void copyAtomically(final Path source, final Path partial, final Path destination) throws IOException {
+    Files.copy(source, partial, StandardCopyOption.REPLACE_EXISTING);
+    Files.move(partial, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+  }
+
+  private void deleteObsoleteFiles(final Path folder) {
+    for (final String name : OBSOLETE_FILE_NAMES) {
+      final Path file = folder.resolve(name);
+      try {
+        Files.deleteIfExists(file);
+      } catch (final IOException exception) {
+        LOGGER.warn("Obsolete file {} could not be deleted.", file, exception);
       }
-    } catch (final IOException e) {
-      throw new InstallationError(e.getMessage(), e);
     }
   }
 
-  private void retryArtifactDownload(final IOException e, final int attempt, final Path sourceFile) throws IOException {
-    if (attempt == MAX_RETRIES) {
-      throw e;
-    }
-
-    final String name = IOUtils.getFileName(sourceFile);
-    final String msg = e.getMessage();
-    final String message = String.format("Download attempt %d failed for %s: %s", attempt, name, msg);
-    LOGGER.error(message);
-
-    try {
-      Thread.sleep(RETRY_DELAY_MS);
-    } catch (final InterruptedException ie) {
-      final Thread current = Thread.currentThread();
-      current.interrupt();
-      throw new IOException("Download interrupted", ie);
-    }
-  }
-
-  private void downloadJar(final Path sourceFile, final Path targetPath, final String artifactKey) throws IOException {
-    Files.copy(sourceFile, targetPath, StandardCopyOption.REPLACE_EXISTING);
-    final String hash = IOUtils.calculateSha256Hash(targetPath);
-    this.artifactHashes.setProperty(artifactKey, hash);
-  }
-
-  private boolean jarWithHashExists(final Path targetPath, final String artifactKey, final Path sourcePath) throws IOException {
-    if (Files.exists(targetPath)) {
-      final String existingHash = IOUtils.calculateSha256Hash(targetPath);
-      final String storedHash = this.artifactHashes.getProperty(artifactKey);
-      return storedHash != null && storedHash.equals(existingHash);
-    }
-    return false;
+  boolean isStopped() {
+    return this.executor.isTerminated();
   }
 }

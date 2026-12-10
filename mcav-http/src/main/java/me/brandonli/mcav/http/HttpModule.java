@@ -20,35 +20,58 @@ package me.brandonli.mcav.http;
 import me.brandonli.mcav.module.MCAVModule;
 
 /**
- * The main entry point for the HTTP module.
+ * Registers the HTTP audio backend. Servers are created with the factories of {@link HttpResult}, so the module only
+ * has to be installed:
+ *
+ * {@snippet :
+ * final MCAVApi api = MCAV.api();
+ * api.install(HttpModule.class);
+ * }
+ *
+ * <p>The module holds no state; stopping it does not stop the servers you started, so stop each {@link HttpResult}
+ * yourself with {@link HttpResult#stop()}.
+ *
+ * <p>This class is thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class HttpModule implements MCAVModule {
 
-  HttpModule() {
-    // no-op
-  }
+  private static final String MODULE_NAME = "http";
 
   /**
-   * {@inheritDoc}
+   * Creates the module. The module loader calls this constructor for you.
+   *
+   * @since 1.0.0
+   */
+  public HttpModule() {}
+
+  /**
+   * Starts the module. Nothing is prepared here, because every {@link HttpResult} starts its own web server with
+   * {@link HttpResult#start()}.
+   *
+   * @since 1.0.0
    */
   @Override
-  public void start() {
-    // no-op
-  }
+  public void start() {}
 
   /**
-   * {@inheritDoc}
+   * Stops the module. Nothing is released here, because every {@link HttpResult} stops its own web server with
+   * {@link HttpResult#stop()}.
+   *
+   * @since 1.0.0
    */
   @Override
-  public void stop() {
-    // no-op
-  }
+  public void stop() {}
 
   /**
-   * {@inheritDoc}
+   * Returns the name of the module.
+   *
+   * @return {@code http}
+   * @since 1.0.0
    */
   @Override
   public String getModuleName() {
-    return "http";
+    return MODULE_NAME;
   }
 }

@@ -20,50 +20,48 @@ package me.brandonli.mcav.installer;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-/**
- * Injector that uses reflection to add URLs to a {@link URLClassLoader}.
- * This is used when the addUrl method is not accessible.
- */
-final class ReflectiveInjector extends URLClassLoaderInjector {
+final class ReflectiveInjector extends UrlClassLoaderInjector {
 
-  private static final @Nullable Method ADD_URL_METHOD = getUrlMethod();
+  private static final String ADD_URL_METHOD = "addURL";
 
-  private static @Nullable Method getUrlMethod() {
+  static final @Nullable MethodHandle ADD_URL = findAddUrl();
+
+  private final MethodHandle addUrlHandle;
+
+  ReflectiveInjector(final URLClassLoader classLoader, final MethodHandle addUrlHandle) {
+    super(classLoader);
+    this.addUrlHandle = addUrlHandle;
+  }
+
+  private static @Nullable MethodHandle findAddUrl() {
+    final MethodHandles.Lookup lookup = MethodHandles.lookup();
+    return findAddUrl(lookup);
+  }
+
+  static @Nullable MethodHandle findAddUrl(final MethodHandles.Lookup lookup) {
     try {
-      final MethodHandles.Lookup normal = MethodHandles.lookup();
-      final MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(URLClassLoader.class, normal);
-      final MethodType methodType = MethodType.methodType(Void.TYPE, URL.class);
-      final MethodHandle methodHandle = lookup.findVirtual(URLClassLoader.class, "addURL", methodType);
-      return MethodHandles.reflectAs(Method.class, methodHandle);
-    } catch (final Throwable t) {
+      final MethodHandles.Lookup privateLookup = MethodHandles.privateLookupIn(URLClassLoader.class, lookup);
+      final MethodType type = MethodType.methodType(void.class, URL.class);
+      return privateLookup.findVirtual(URLClassLoader.class, ADD_URL_METHOD, type);
+    } catch (final IllegalAccessException | NoSuchMethodException | RuntimeException exception) {
       return null;
     }
   }
 
-  static boolean isSupported() {
-    return ADD_URL_METHOD != null;
-  }
-
-  ReflectiveInjector(final URLClassLoader classLoader) {
-    super(classLoader);
-  }
-
   @Override
-  void addURL(final URL url) {
-    if (ADD_URL_METHOD == null) {
-      throw new JarInjectorException("Reflective injector not supported");
-    }
+  void addUrl(final URL url) {
+    final URLClassLoader loader = this.getClassLoader();
     try {
-      final ClassLoader classLoader = super.getClassLoader();
-      ADD_URL_METHOD.invoke(classLoader, url);
-    } catch (final IllegalAccessException | InvocationTargetException e) {
-      throw new JarInjectorException(e.getMessage(), e);
+      this.addUrlHandle.invoke(loader, url);
+    } catch (final RuntimeException | Error exception) {
+      throw exception;
+    } catch (final Throwable exception) {
+      final String message = "Jar %s could not be added to the class loader!".formatted(url);
+      throw new JarInjectorException(message, exception);
     }
   }
 }

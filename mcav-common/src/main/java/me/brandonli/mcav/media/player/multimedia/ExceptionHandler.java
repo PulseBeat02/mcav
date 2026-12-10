@@ -18,46 +18,52 @@
 package me.brandonli.mcav.media.player.multimedia;
 
 import java.util.function.BiConsumer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
- * An interface for handling exceptions that occur during media playback.
+ * A player that reports failures on its background threads to a handler instead of dying silently. The handler
+ * receives a short description of what failed and the exception; the default handler logs both.
+ *
+ * {@snippet :
+ * VideoPlayerMultiplexer createPlayer(final Plugin plugin) {
+ *   final VideoPlayerMultiplexer player = VideoPlayer.ffmpeg();
+ *   final Logger logger = plugin.getLogger();
+ *   player.setExceptionHandler((message, failure) -> logger.log(Level.SEVERE, message, failure));
+ *
+ *   return player;
+ * }
+ * }
+ *
+ * <p>Implementations in this library are thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface ExceptionHandler {
   /**
-   * Handles an exception that occurs during media playback.
+   * Creates a standalone handler holder that logs failures with SLF4J until another handler is set. Players use
+   * it to implement this interface by delegation.
    *
-   * @return a predicate that determines whether the exception should be handled.
+   * @return a new handler holder
+   * @since 1.0.0
+   */
+  static ExceptionHandler createDefault() {
+    return new DefaultExceptionHandler();
+  }
+
+  /**
+   * Returns the handler that receives failures.
+   *
+   * @return the handler
+   * @since 1.0.0
    */
   BiConsumer<String, Throwable> getExceptionHandler();
 
   /**
-   * Sets a custom exception handler.
+   * Sets the handler that receives failures. The handler is called on the thread that failed, so it must be fast
+   * and must not throw.
    *
-   * @param exceptionHandler a BiConsumer that takes a String (the media identifier) and a Throwable (the exception).
+   * @param exceptionHandler the handler
+   * @throws NullPointerException if {@code exceptionHandler} is null
+   * @since 1.0.0
    */
   void setExceptionHandler(final BiConsumer<String, Throwable> exceptionHandler);
-
-  /**
-   * Creates a default ExceptionHandler that logs exceptions using SLF4J.
-   *
-   * @return a default ExceptionHandler instance.
-   */
-  static ExceptionHandler createDefault() {
-    final Logger logger = LoggerFactory.getLogger(ExceptionHandler.class);
-    return new ExceptionHandler() {
-      private volatile BiConsumer<String, Throwable> exceptionHandler = logger::error;
-
-      @Override
-      public BiConsumer<String, Throwable> getExceptionHandler() {
-        return this.exceptionHandler;
-      }
-
-      @Override
-      public void setExceptionHandler(final BiConsumer<String, Throwable> exceptionHandler) {
-        this.exceptionHandler = exceptionHandler;
-      }
-    };
-  }
 }

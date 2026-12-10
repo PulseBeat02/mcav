@@ -18,38 +18,82 @@
 package me.brandonli.mcav.installer;
 
 /**
- * Enum representing different artifacts in the mcav project.
+ * The modules of the library that can be downloaded at runtime. Each module brings its own transitive
+ * dependencies; {@link #COMMON} is required by every other module.
+ *
+ * <p>This enum is thread-safe.
+ *
+ * @since 1.0.0
  */
 public enum Artifact {
   /**
-   * common artifact
+   * The core library: players, filters, dithering, and installers.
+   *
+   * @since 1.0.0
    */
   COMMON("mcav-common"),
-
   /**
-   * jda artifact
+   * Discord voice output through JDA.
+   *
+   * @since 1.0.0
    */
-  JDA("mcav-jda"),
-
+  DISCORD("mcav-discord"),
   /**
-   * http artifact
+   * The web audio player served over HTTP.
+   *
+   * @since 1.0.0
    */
   HTTP("mcav-http"),
-
   /**
-   * browser artifact
+   * Web page streaming through an embedded Chromium (JCEF).
+   *
+   * @since 1.0.0
    */
   BROWSER("mcav-browser"),
-
   /**
-   * vm artifact
+   * Virtual machines through QEMU.
+   *
+   * @since 1.0.0
    */
   VM("mcav-vm"),
+  /**
+   * Remote desktops through VNC.
+   *
+   * @since 1.0.0
+   */
+  VNC("mcav-vnc"),
+  /**
+   * Positional audio through Simple Voice Chat.
+   *
+   * @since 1.0.0
+   */
+  VOICECHAT("mcav-voicechat"),
+  /**
+   * OpenGL texture output through LWJGL.
+   *
+   * @since 1.0.0
+   */
+  LWJGL("mcav-lwjgl"),
+  /**
+   * Minecraft Paper integration: maps, blocks, entities, chat, scoreboards, and resource packs.
+   *
+   * @since 1.0.0
+   */
+  BUKKIT("mcav-bukkit");
 
   /**
-   * vnc artifact
+   * The Maven group of every module.
+   *
+   * @since 1.0.0
    */
-  VNC("mcav-vnc");
+  public static final String GROUP_ID = "me.brandonli";
+
+  /**
+   * The version downloaded when none is specified.
+   *
+   * @since 1.0.0
+   */
+  public static final String DEFAULT_VERSION = "1.0.0-SNAPSHOT";
 
   private final String artifactId;
 
@@ -58,9 +102,10 @@ public enum Artifact {
   }
 
   /**
-   * Returns the artifact ID of this artifact.
+   * Returns the Maven artifact id of the module.
    *
-   * @return the artifact ID
+   * @return the artifact id, such as {@code mcav-common}
+   * @since 1.0.0
    */
   public String getArtifactId() {
     return this.artifactId;

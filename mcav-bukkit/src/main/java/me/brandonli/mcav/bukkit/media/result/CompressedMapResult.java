@@ -17,1135 +17,565 @@
  */
 package me.brandonli.mcav.bukkit.media.result;
 
-import static java.util.Objects.requireNonNull;
-
-import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import com.google.common.base.Preconditions;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import me.brandonli.mcav.bukkit.BukkitModule;
 import me.brandonli.mcav.bukkit.media.config.MapConfiguration;
+import me.brandonli.mcav.bukkit.media.map.DeltaMapEncoder;
+import me.brandonli.mcav.bukkit.media.map.MapLayout;
+import me.brandonli.mcav.bukkit.media.map.MapPacketFactory;
+import me.brandonli.mcav.bukkit.media.map.MapTilePatch;
 import me.brandonli.mcav.bukkit.utils.PacketUtils;
 import me.brandonli.mcav.media.image.ImageBuffer;
 import me.brandonli.mcav.media.player.pipeline.filter.video.ResizeFilter;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.DitherResultStep;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.DitherAlgorithm;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.ParallelDitherAlgorithm;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.game.ClientGamePacketListener;
-import net.minecraft.network.protocol.game.ClientboundBundlePacket;
-import net.minecraft.network.protocol.game.ClientboundMapItemDataPacket;
-import net.minecraft.world.level.saveddata.maps.MapDecoration;
-import net.minecraft.world.level.saveddata.maps.MapId;
-import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
-import net.openhft.hashing.LongHashFunction;
-import org.checkerframework.checker.initialization.qual.UnderInitialization;
+import org.bukkit.Bukkit;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.EventExecutor;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
+import org.bukkit.scheduler.BukkitScheduler;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * A DitherResultStep implementation that generates patch updates for map items based on quadrant hashing and tile analysis.
+ * Displays video on a grid of maps while sending as little data as possible.
+ *
+ * <p>{@link MapResult} sends every map in every frame, which costs 16 KB per map per frame, or roughly 12 MB/s
+ * for a 5x5 wall at 30 frames per second. This result only sends the parts of the maps that actually changed,
+ * and it caps the average amount of data sent per frame: a frame is sent whole when the budget saved by the frames
+ * before it covers it and skipped otherwise, so a scene cut does not flood the connections of the viewers and they
+ * never see parts of two frames. See {@link DeltaMapEncoder} for how the changes are found.
+ *
+ * <p>Players that start viewing, for example because they joined the server, first receive the current picture and
+ * then follow the updates like every other viewer. After {@link #start()}, a player who joins receives it at once,
+ * even while no frames arrive, such as while the video is paused; otherwise on the next frame. A client can drop map
+ * data that arrives while it is still joining, so a player who joins receives the picture again three seconds later,
+ * unless a frame arrived meanwhile.
+ *
+ * <p>When the frame size changes or a viewer starts watching again, pixels previously sent by this result but
+ * outside the current snapshot are cleared. Cleanup leaves pixels never sent by this result untouched. Coverage history
+ * uses at most one bit per map pixel, regardless of how often the frame size changes, and is discarded on release.
+ * This cleanup and new-viewer snapshots are additional to the normal delta byte budget. Clears and the replacement
+ * snapshot share a bundle when their combined patch count fits the limit described by {@link MapPacketFactory}.
+ *
+ * <p>The savings depend heavily on the dithering algorithm. Error diffusion algorithms spread tiny changes across
+ * the whole picture, so almost every pixel changes in every frame. A temporally stable algorithm, such as
+ * {@link DitherAlgorithm#temporalFloydSteinberg()}, keeps unchanged areas identical between frames and gives by
+ * far the best results.
+ *
+ * <p>The caller owns this result and its lifecycle; attaching it to a pipeline does not call start or release.
+ * Input buffers remain caller-owned and are consumed synchronously, even when converted display data is applied
+ * on a later server tick. Serialize frame delivery with lifecycle operations unless this class explicitly provides
+ * locking, and never mutate an input buffer concurrently with conversion.
+ *
+ * <p>This class is thread-safe: processing and release are serialized by an internal lock; start takes only a second,
+ * short lock, so it never waits for a frame in progress. The result owns any dithering pool it creates, but does not
+ * own the supplied algorithm. Release waits for the current process call to leave the lock; start permits reuse, with a
+ * new encoder created on the next frame. The picture for a player who joins is sent from an asynchronous Bukkit task
+ * under the processing lock, so neither a start nor a join makes the server thread wait for a frame.
+ *
+ * {@snippet :
+ * final CompressedMapResult result = new CompressedMapResult(configuration);
+ * final DitherAlgorithm algorithm = DitherAlgorithm.temporalFloydSteinberg();
+ * final FunctionalVideoFilter filter = DitherFilter.dither(algorithm, result);
+ * filter.start();
+ *
+ * final VideoPipelineStep pipeline = VideoPipelineStep.of(filter);
+ * final VideoAttachableCallback video = player.getVideoAttachableCallback();
+ * video.attach(pipeline);
+ *
+ * // when playback ends
+ * filter.release();
+ * }
+ *
+ * @since 1.0.0
  */
-public class CompressedMapResult implements DitherResultStep {
+public final class CompressedMapResult implements DitherResultStep {
 
-  private static final int MAP_PX = 128;
-  private static final int TILE = 16;
-  private static final int TILES_PER_ROW = MAP_PX / TILE;
-  private static final int TILE_COUNT = TILES_PER_ROW * TILES_PER_ROW;
-  private static final int QUAD = 64;
-  private static final int QUADS_PER_ROW = MAP_PX / QUAD;
-  private static final int QUAD_COUNT = QUADS_PER_ROW * QUADS_PER_ROW;
-  private static final int TILES_PER_QUAD = QUAD / TILE;
+  private static final Logger LOGGER = LoggerFactory.getLogger(CompressedMapResult.class);
 
-  private static final int DEFAULT_MAX_BYTES_PER_FRAME = 2 * 1024 * 1024;
-  private static final int BUNDLE_CHUNK = 512;
-  private static final int MIN_UPDATES_PER_FRAME = 4;
+  private static final int MINIMUM_PARALLELISM = 1;
 
-  private static final int STALENESS_FACTOR = 500;
-  private static final int MAX_STALENESS_FRAMES = 5;
-  private static final int CRITICAL_STALENESS_FRAMES = 3;
+  private static final int PROCESSORS_PER_DITHER_THREAD = 2;
 
-  private static final int MIN_CHANGE_THRESHOLD = 8;
+  private static final String DITHER_THREAD_NAME_PREFIX = "mcav-map-dither-";
 
-  private static final float SCENE_CHANGE_THRESHOLD = 0.5f;
-  private static final float MAJOR_CHANGE_FRACTION = 0.33f;
-  private static final int SCENE_CHANGE_SPREAD_FRAMES = 2;
-  private static final float SCENE_CHANGE_BUDGET_MULTIPLIER = 1.5f;
+  // A client can drop map data that arrives while it is still joining.
+  private static final long JOIN_RESEND_TICKS = 60L;
 
-  private static final int MAX_POOL_SIZE = 128;
+  private final MapConfiguration configuration;
+  private final int maximumBytesPerFrame;
+  private final Map<UUID, Object> activeViewers;
+  private final Map<Integer, BitSet> sentPixels;
+  private final Lock lock;
+  // Taken after lock, never before it, so start never waits for a frame.
+  private final Lock lifecycleLock;
 
-  private final MapConfiguration mapConfiguration;
-  private final LongHashFunction xxh3;
-  private final byte[] quadScratch;
-  private final Map<Integer, MapState> mapStates;
-  private final ArrayList<PatchUpdate> deferredUpdates;
-  private final ArrayList<byte[]> patchPool;
-  private final ForkJoinPool ditherPool;
-
-  private int sceneChangeFramesRemaining;
+  private @Nullable DeltaMapEncoder encoder;
+  private @Nullable ForkJoinPool ditherPool;
+  private @Nullable Listener joinListener;
+  private volatile boolean released;
+  private long processedFrames;
 
   /**
-   * Constructs a CompressedMapResult with the given MapConfiguration and max bytes per frame.
+   * Creates a result with an ordinary-update budget of
+   * {@link DeltaMapEncoder#DEFAULT_MAXIMUM_BYTES_PER_FRAME} bytes per frame on average.
    *
-   * @param configuration the MapConfiguration defining the map layout and viewers
+   * @param configuration the configuration describing the map grid and the viewers
+   * @throws NullPointerException if the configuration is null
+   * @since 1.0.0
    */
   public CompressedMapResult(final MapConfiguration configuration) {
-    this.mapConfiguration = configuration;
-    this.xxh3 = LongHashFunction.xx3(0L);
-    this.quadScratch = new byte[QUAD * QUAD * 3];
-    this.mapStates = new ConcurrentHashMap<>();
-    this.deferredUpdates = new ArrayList<>();
-    this.patchPool = new ArrayList<>();
-    this.ditherPool = this.createCustomPool();
-    this.sceneChangeFramesRemaining = 0;
+    this(configuration, DeltaMapEncoder.DEFAULT_MAXIMUM_BYTES_PER_FRAME);
   }
 
-  // give server IO to breathe so it can send packets
-  @SuppressWarnings("all") // checker
-  private ForkJoinPool createCustomPool(@UnderInitialization CompressedMapResult this) {
-    final Runtime runtime = Runtime.getRuntime();
-    final int availableProcessors = runtime.availableProcessors();
-    final int count = Math.max(1, availableProcessors / 2 - 1);
-    return new ForkJoinPool(
-      count,
-      pool -> {
-        final ForkJoinWorkerThread thread = ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(pool);
-        thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
-        return thread;
-      },
-      null,
-      false
-    );
+  /**
+   * Creates a result with the given budget for ordinary delta updates.
+   *
+   * <p>The byte budget is an average per frame for ordinary delta updates, including estimated patch overhead. A frame
+   * is sent whole when the budget saved by the frames before it covers it, and skipped otherwise. Resize cleanup and
+   * new-viewer snapshots are additional. Lower values show fewer frames per second while much of the picture changes.
+   *
+   * @param configuration        the configuration describing the map grid and the viewers
+   * @param maximumBytesPerFrame the average ordinary-update budget per frame, including estimated patch overhead
+   * @throws IllegalArgumentException if the budget is not positive
+   * @throws NullPointerException     if {@code configuration} is null
+   * @since 1.0.0
+   */
+  public CompressedMapResult(final MapConfiguration configuration, final int maximumBytesPerFrame) {
+    Preconditions.checkNotNull(configuration, "Map configuration must not be null!");
+    Preconditions.checkArgument(maximumBytesPerFrame > 0, "Byte budget %s must be positive!", maximumBytesPerFrame);
+
+    this.configuration = configuration;
+    this.maximumBytesPerFrame = maximumBytesPerFrame;
+    this.activeViewers = new HashMap<>();
+    this.sentPixels = new TreeMap<>();
+    this.lock = new ReentrantLock();
+    this.lifecycleLock = new ReentrantLock();
   }
 
+  /**
+   * Accepts frames again and listens for players who join, to send them the current picture. The encoder itself is
+   * created lazily when the first frame arrives, because the frame size is unknown until then. Starting undoes a
+   * previous {@link #release()}, so the same result can show a second video, the way every other result of this
+   * module can. Starting does not wait for a frame in progress or for the clear of a release in progress, so the main
+   * thread can call it while frames already arrive; the next frame is still processed after that clear.
+   *
+   * @throws IllegalStateException if no plugin has been injected
+   * @since 1.0.0
+   */
   @Override
-  public void process(final ImageBuffer samples, final DitherAlgorithm algorithm) {
-    final int vidWidth = this.mapConfiguration.getMapWidthResolution();
-    final int vidHeight = this.mapConfiguration.getMapHeightResolution();
-
-    if (this.mapConfiguration.shouldResize()) {
-      final ResizeFilter filter = new ResizeFilter(vidWidth, vidHeight);
-      filter.applyFilter(samples);
+  public void start() {
+    this.lifecycleLock.lock();
+    try {
+      this.listenForJoins();
+      this.released = false;
+    } finally {
+      this.lifecycleLock.unlock();
     }
-
-    final int[] rgbPixels = samples.getPixels();
-    final int expectedLength = vidWidth * vidHeight;
-    if (rgbPixels == null || rgbPixels.length != expectedLength) {
-      this.sendFullFrame(samples, algorithm);
-      return;
-    }
-
-    final FrameLayout layout = new FrameLayout(this.mapConfiguration, vidWidth, vidHeight);
-    final QuadrantResult quadResult = this.hashAllQuadrants(rgbPixels, layout);
-
-    final boolean hasDeferredWork = !this.deferredUpdates.isEmpty();
-    if (!quadResult.anyDirty && !hasDeferredWork) {
-      this.incrementAllStaleness(layout);
-      return;
-    }
-
-    final byte[] dithered = this.dither(samples, algorithm);
-    final DirtyAnalysisResult analysisResult = this.analyzeAllMaps(dithered, layout, quadResult);
-    final boolean isSceneChange = this.detectSceneChange(analysisResult);
-    final ArrayList<PatchUpdate> allUpdates = this.collectAllUpdates(analysisResult.patches);
-    if (allUpdates.isEmpty()) {
-      this.decrementSceneChangeCounter();
-      return;
-    }
-
-    final PriorityBuckets buckets = this.categorizePatchUpdates(allUpdates);
-    final boolean inRecovery = isSceneChange || this.sceneChangeFramesRemaining > 0;
-    final int budget = this.computeEffectiveBudget(inRecovery);
-    final SendResult sendResult = this.sendAllTiers(buckets, budget, inRecovery);
-
-    this.applyLastSentUpdates(sendResult.sent);
-    this.updateSkippedStaleness(sendResult.sentMapIds, layout);
-    this.dispatchPackets(sendResult.packets, layout.viewers);
-    this.decrementSceneChangeCounter();
-    this.trimPool();
   }
 
-  @Override
-  public void start() {}
-
+  /**
+   * Stops processing frames and listening for joins, shuts down the dithering threads, and clears the maps of every
+   * viewer. Frames that arrive after this method was called are ignored.
+   *
+   * @since 1.0.0
+   */
   @Override
   public void release() {
-    this.mapStates.clear();
-    this.deferredUpdates.clear();
-    this.patchPool.clear();
-    this.sceneChangeFramesRemaining = 0;
-    this.ditherPool.shutdown();
-    this.sendClearPackets();
-  }
-
-  private static final class FrameLayout {
-
-    final int vidWidth;
-    final int vidHeight;
-    final int mapBlockWidth;
-    final int mapBlockHeight;
-    final int mapStartId;
-    final Collection<UUID> viewers;
-    final int xOff;
-    final int yOff;
-    final int xLoopMin;
-    final int yLoopMin;
-    final int xLoopMax;
-    final int yLoopMax;
-    final int mapCols;
-
-    FrameLayout(final MapConfiguration config, final int vidWidth, final int vidHeight) {
-      this.vidWidth = vidWidth;
-      this.vidHeight = vidHeight;
-      this.mapBlockWidth = config.getMapBlockWidth();
-      this.mapBlockHeight = config.getMapBlockHeight();
-      this.mapStartId = config.getMap();
-      this.viewers = config.getViewers();
-
-      final int pixW = this.mapBlockWidth << 7;
-      final int pixH = this.mapBlockHeight << 7;
-      this.xOff = (pixW - vidWidth) >> 1;
-      this.yOff = (pixH - vidHeight) >> 1;
-
-      final int negXOff = this.xOff + vidWidth;
-      final int negYOff = this.yOff + vidHeight;
-      this.xLoopMin = Math.max(0, this.xOff >> 7);
-      this.yLoopMin = Math.max(0, this.yOff >> 7);
-      this.xLoopMax = Math.min(this.mapBlockWidth, (int) Math.ceil(negXOff / 128.0));
-      this.yLoopMax = Math.min(this.mapBlockHeight, (int) Math.ceil(negYOff / 128.0));
-      this.mapCols = this.xLoopMax - this.xLoopMin;
-    }
-
-    int mapIdAt(final int mx, final int my) {
-      return this.mapStartId + my * this.mapBlockWidth + mx;
-    }
-
-    int arrayIndex(final int mx, final int my) {
-      return (my - this.yLoopMin) * this.mapCols + (mx - this.xLoopMin);
-    }
-
-    int totalMapSlots() {
-      return this.mapCols * (this.yLoopMax - this.yLoopMin);
-    }
-  }
-
-  private static final class MapState {
-
-    final long[] quadrantHashes;
-    final byte[] lastSentData;
-    int framesSinceLastSend;
-    int accumulatedChanges;
-    boolean initialized;
-
-    MapState() {
-      this.quadrantHashes = new long[QUAD_COUNT];
-      this.lastSentData = new byte[MAP_PX * MAP_PX];
-      this.framesSinceLastSend = 0;
-      this.accumulatedChanges = 0;
-      this.initialized = false;
-    }
-  }
-
-  private static final class TileDirtyInfo {
-
-    boolean dirty;
-    int changedPixels;
-    int minX;
-    int minY;
-    int maxX;
-    int maxY;
-  }
-
-  private static final class PatchUpdate {
-
-    final int mapIdInt;
-    final int x;
-    final int y;
-    final int w;
-    final int h;
-    final byte[] patchData;
-    final int changedPixels;
-    final int staleness;
-    final int accumulated;
-
-    PatchUpdate(
-      final int mapIdInt,
-      final int x,
-      final int y,
-      final int w,
-      final int h,
-      final byte[] patchData,
-      final int changedPixels,
-      final int staleness,
-      final int accumulated
-    ) {
-      this.mapIdInt = mapIdInt;
-      this.x = x;
-      this.y = y;
-      this.w = w;
-      this.h = h;
-      this.patchData = patchData;
-      this.changedPixels = changedPixels;
-      this.staleness = staleness;
-      this.accumulated = accumulated;
-    }
-
-    int dataSize() {
-      return this.w * this.h;
-    }
-
-    int priorityScore() {
-      final int capped = Math.min(this.staleness, MAX_STALENESS_FRAMES);
-      final int stalenessScore = capped * STALENESS_FACTOR;
-      final int accScore = Math.min(this.accumulated, MAP_PX * MAP_PX);
-      return this.changedPixels + stalenessScore + accScore;
-    }
-  }
-
-  private static final class TileRect {
-
-    final int tileX;
-    final int tileY;
-    final int tileCols;
-    final int tileRows;
-
-    TileRect(final int tileX, final int tileY, final int tileCols, final int tileRows) {
-      this.tileX = tileX;
-      this.tileY = tileY;
-      this.tileCols = tileCols;
-      this.tileRows = tileRows;
-    }
-  }
-
-  private static final class QuadrantResult {
-
-    final int[] masks;
-    final boolean anyDirty;
-
-    QuadrantResult(final int[] masks, final boolean anyDirty) {
-      this.masks = masks;
-      this.anyDirty = anyDirty;
-    }
-  }
-
-  private static final class DirtyAnalysisResult {
-
-    final ArrayList<PatchUpdate> patches;
-    final int totalMaps;
-    final int majorChangeMaps;
-
-    DirtyAnalysisResult(final ArrayList<PatchUpdate> patches, final int totalMaps, final int majorChangeMaps) {
-      this.patches = patches;
-      this.totalMaps = totalMaps;
-      this.majorChangeMaps = majorChangeMaps;
-    }
-  }
-
-  private static final class PriorityBuckets {
-
-    final ArrayList<PatchUpdate> critical;
-    final ArrayList<PatchUpdate> high;
-    final ArrayList<PatchUpdate> normal;
-    final ArrayList<PatchUpdate> low;
-
-    PriorityBuckets() {
-      this.critical = new ArrayList<>();
-      this.high = new ArrayList<>();
-      this.normal = new ArrayList<>();
-      this.low = new ArrayList<>();
-    }
-  }
-
-  private static final class SendResult {
-
-    final ArrayList<Packet<? super ClientGamePacketListener>> packets;
-    final ArrayList<PatchUpdate> sent;
-    final Set<Integer> sentMapIds;
-
-    SendResult() {
-      this.packets = new ArrayList<>(128);
-      this.sent = new ArrayList<>();
-      this.sentMapIds = new HashSet<>();
-    }
-  }
-
-  private static final class BoundingBox {
-
-    final int x;
-    final int y;
-    final int w;
-    final int h;
-    final int changedPixels;
-    final boolean valid;
-
-    BoundingBox(final int x, final int y, final int w, final int h, final int changedPixels) {
-      this.x = x;
-      this.y = y;
-      this.w = w;
-      this.h = h;
-      this.changedPixels = changedPixels;
-      this.valid = true;
-    }
-
-    BoundingBox() {
-      this.x = 0;
-      this.y = 0;
-      this.w = 0;
-      this.h = 0;
-      this.changedPixels = 0;
-      this.valid = false;
-    }
-  }
-
-  private static final class TileAnalysisResult {
-
-    final TileDirtyInfo[] tileInfos;
-    final int changedPixels;
-
-    TileAnalysisResult(final TileDirtyInfo[] tileInfos, final int changedPixels) {
-      this.tileInfos = tileInfos;
-      this.changedPixels = changedPixels;
-    }
-  }
-
-  private QuadrantResult hashAllQuadrants(final int[] rgbPixels, final FrameLayout layout) {
-    final int totalSlots = layout.totalMapSlots();
-    final int[] masks = new int[totalSlots];
-    boolean anyDirty = false;
-
-    for (int my = layout.yLoopMin; my < layout.yLoopMax; my++) {
-      for (int mx = layout.xLoopMin; mx < layout.xLoopMax; mx++) {
-        final int mapIdInt = layout.mapIdAt(mx, my);
-        final int arrIdx = layout.arrayIndex(mx, my);
-        final MapState state = this.mapStates.computeIfAbsent(mapIdInt, k -> new MapState());
-
-        if (!state.initialized) {
-          masks[arrIdx] = 0xF;
-          anyDirty = true;
-          continue;
-        }
-
-        final int mapWallX = mx << 7;
-        final int mapWallY = my << 7;
-        final int mask = this.hashQuadrantsForMap(rgbPixels, layout, state, mapWallX, mapWallY);
-        masks[arrIdx] = mask;
-
-        if (mask != 0) {
-          anyDirty = true;
-        }
-      }
-    }
-
-    return new QuadrantResult(masks, anyDirty);
-  }
-
-  private int hashQuadrantsForMap(
-    final int[] pixels,
-    final FrameLayout layout,
-    final MapState state,
-    final int mapWallX,
-    final int mapWallY
-  ) {
-    int mask = 0;
-
-    for (int qy = 0; qy < QUADS_PER_ROW; qy++) {
-      for (int qx = 0; qx < QUADS_PER_ROW; qx++) {
-        final int qIdx = qy * QUADS_PER_ROW + qx;
-        final int regionX = mapWallX + qx * QUAD;
-        final int regionY = mapWallY + qy * QUAD;
-        final long hash =
-          this.hashRgbRegion(pixels, layout.vidWidth, layout.vidHeight, regionX, regionY, layout.xOff, layout.yOff, QUAD, QUAD);
-
-        if (hash != state.quadrantHashes[qIdx]) {
-          state.quadrantHashes[qIdx] = hash;
-          mask |= (1 << qIdx);
-        }
-      }
-    }
-
-    return mask;
-  }
-
-  private long hashRgbRegion(
-    final int[] pixels,
-    final int vidWidth,
-    final int vidHeight,
-    final int wallX,
-    final int wallY,
-    final int xOff,
-    final int yOff,
-    final int regionW,
-    final int regionH
-  ) {
-    int p = 0;
-
-    for (int yy = 0; yy < regionH; yy++) {
-      final int videoY = wallY + yy - yOff;
-      final boolean yIn = videoY >= 0 && videoY < vidHeight;
-
-      for (int xx = 0; xx < regionW; xx++) {
-        final int videoX = wallX + xx - xOff;
-        int argb = 0;
-        if (yIn && videoX >= 0 && videoX < vidWidth) {
-          argb = pixels[videoY * vidWidth + videoX];
-        }
-        this.quadScratch[p++] = (byte) (argb >> 16);
-        this.quadScratch[p++] = (byte) (argb >> 8);
-        this.quadScratch[p++] = (byte) argb;
-      }
-    }
-
-    return this.xxh3.hashBytes(this.quadScratch, 0, p);
-  }
-
-  private DirtyAnalysisResult analyzeAllMaps(final byte[] dithered, final FrameLayout layout, final QuadrantResult quadResult) {
-    final ArrayList<PatchUpdate> patches = new ArrayList<>(64);
-    int totalMaps = 0;
-    int majorChangeMaps = 0;
-    final int majorPixelCount = (int) (MAP_PX * MAP_PX * MAJOR_CHANGE_FRACTION);
-
-    for (int my = layout.yLoopMin; my < layout.yLoopMax; my++) {
-      for (int mx = layout.xLoopMin; mx < layout.xLoopMax; mx++) {
-        totalMaps++;
-
-        final int arrIdx = layout.arrayIndex(mx, my);
-        final int qMask = quadResult.masks[arrIdx];
-        if (qMask == 0) {
-          continue;
-        }
-
-        final int mapIdInt = layout.mapIdAt(mx, my);
-        final int mapWallX = mx << 7;
-        final int mapWallY = my << 7;
-        final MapState state = requireNonNull(this.mapStates.get(mapIdInt));
-
-        final TileAnalysisResult tileResult = this.analyzeTilesForMap(dithered, layout, state, mapWallX, mapWallY, qMask);
-
-        if (tileResult.changedPixels == 0) {
-          continue;
-        }
-
-        if (tileResult.changedPixels >= majorPixelCount) {
-          majorChangeMaps++;
-        }
-
-        final List<PatchUpdate> mapPatches =
-          this.mergeAndBuildPatches(tileResult.tileInfos, dithered, layout, mapWallX, mapWallY, mapIdInt, state);
-        patches.addAll(mapPatches);
-      }
-    }
-
-    return new DirtyAnalysisResult(patches, totalMaps, majorChangeMaps);
-  }
-
-  private TileAnalysisResult analyzeTilesForMap(
-    final byte[] dithered,
-    final FrameLayout layout,
-    final MapState state,
-    final int mapWallX,
-    final int mapWallY,
-    final int qMask
-  ) {
-    final TileDirtyInfo[] tileInfos = new TileDirtyInfo[TILE_COUNT];
-    int totalChanged = 0;
-
-    for (int ty = 0; ty < TILES_PER_ROW; ty++) {
-      final int qy = ty / TILES_PER_QUAD;
-
-      for (int tx = 0; tx < TILES_PER_ROW; tx++) {
-        final int qx = tx / TILES_PER_QUAD;
-        final int qIdx = qy * QUADS_PER_ROW + qx;
-        final boolean quadrantClean = (qMask & (1 << qIdx)) == 0;
-
-        if (quadrantClean) {
-          continue;
-        }
-
-        final TileDirtyInfo info = this.analyzeTile(dithered, layout, state, mapWallX, mapWallY, tx, ty);
-        if (info == null || !info.dirty) {
-          continue;
-        }
-
-        final int tileIdx = ty * TILES_PER_ROW + tx;
-        tileInfos[tileIdx] = info;
-        totalChanged += info.changedPixels;
-      }
-    }
-
-    return new TileAnalysisResult(tileInfos, totalChanged);
-  }
-
-  private @Nullable TileDirtyInfo analyzeTile(
-    final byte[] dithered,
-    final FrameLayout layout,
-    final MapState state,
-    final int mapWallX,
-    final int mapWallY,
-    final int tileCol,
-    final int tileRow
-  ) {
-    final int tileBaseX = tileCol * TILE;
-    final int tileBaseY = tileRow * TILE;
-
-    int changed = 0;
-    int minX = TILE;
-    int minY = TILE;
-    int maxX = -1;
-    int maxY = -1;
-
-    for (int yy = 0; yy < TILE; yy++) {
-      final int localY = tileBaseY + yy;
-      final int wallY = mapWallY + localY;
-      final int videoY = wallY - layout.yOff;
-      final boolean yIn = videoY >= 0 && videoY < layout.vidHeight;
-
-      for (int xx = 0; xx < TILE; xx++) {
-        final int localX = tileBaseX + xx;
-        final int wallX = mapWallX + localX;
-        final int videoX = wallX - layout.xOff;
-
-        final byte current = this.readDitheredPixel(dithered, layout, videoX, videoY, yIn);
-        final int sentIndex = localY * MAP_PX + localX;
-        final byte sent = state.lastSentData[sentIndex];
-
-        if (current != sent) {
-          changed++;
-          if (xx < minX) {
-            minX = xx;
-          }
-          if (xx > maxX) {
-            maxX = xx;
-          }
-          if (yy < minY) {
-            minY = yy;
-          }
-          if (yy > maxY) {
-            maxY = yy;
-          }
-        }
-      }
-    }
-
-    final boolean belowThreshold = changed < MIN_CHANGE_THRESHOLD;
-    if (belowThreshold || maxX < 0) {
-      return null;
-    }
-
-    final TileDirtyInfo info = new TileDirtyInfo();
-    info.dirty = true;
-    info.changedPixels = changed;
-    info.minX = tileBaseX + minX;
-    info.minY = tileBaseY + minY;
-    info.maxX = tileBaseX + maxX;
-    info.maxY = tileBaseY + maxY;
-    return info;
-  }
-
-  private byte readDitheredPixel(final byte[] dithered, final FrameLayout layout, final int videoX, final int videoY, final boolean yIn) {
-    if (yIn && videoX >= 0 && videoX < layout.vidWidth) {
-      final int index = videoY * layout.vidWidth + videoX;
-      return dithered[index];
-    }
-    return 0;
-  }
-
-  private List<PatchUpdate> mergeAndBuildPatches(
-    final TileDirtyInfo[] tileInfos,
-    final byte[] dithered,
-    final FrameLayout layout,
-    final int mapWallX,
-    final int mapWallY,
-    final int mapIdInt,
-    final MapState state
-  ) {
-    final boolean[] dirty = buildDirtyGrid(tileInfos);
-    final List<TileRect> mergedRects = greedyMerge(dirty);
-    final List<PatchUpdate> patches = new ArrayList<>(mergedRects.size());
-
-    for (final TileRect rect : mergedRects) {
-      final BoundingBox box = computeUnionBoundingBox(tileInfos, rect);
-      if (!box.valid) {
-        continue;
+    this.lock.lock();
+    try {
+      final boolean marked = this.markReleasedAndStopListening();
+      if (!marked) {
+        return;
       }
 
-      final byte[] patchData = this.extractPatchBytes(dithered, layout, mapWallX, mapWallY, box.x, box.y, box.w, box.h);
+      this.encoder = null;
+      this.activeViewers.clear();
+      this.sentPixels.clear();
 
-      final PatchUpdate patch = new PatchUpdate(
-        mapIdInt,
-        box.x,
-        box.y,
-        box.w,
-        box.h,
-        patchData,
-        box.changedPixels,
-        state.framesSinceLastSend,
-        state.accumulatedChanges
-      );
-      patches.add(patch);
-    }
-
-    return patches;
-  }
-
-  private static boolean[] buildDirtyGrid(final TileDirtyInfo[] tileInfos) {
-    final boolean[] dirty = new boolean[TILE_COUNT];
-    for (int i = 0; i < TILE_COUNT; i++) {
-      final TileDirtyInfo info = tileInfos[i];
-      dirty[i] = info != null && info.dirty;
-    }
-    return dirty;
-  }
-
-  private static List<TileRect> greedyMerge(final boolean[] dirty) {
-    final List<TileRect> rects = new ArrayList<>(8);
-
-    for (int ty = 0; ty < TILES_PER_ROW; ty++) {
-      int tx = 0;
-
-      while (tx < TILES_PER_ROW) {
-        final int startIdx = ty * TILES_PER_ROW + tx;
-        if (!dirty[startIdx]) {
-          tx++;
-          continue;
-        }
-
-        final int runStart = tx;
-        while (tx < TILES_PER_ROW && dirty[ty * TILES_PER_ROW + tx]) {
-          tx++;
-        }
-        final int runLen = tx - runStart;
-
-        int height = 1;
-        for (int ey = ty + 1; ey < TILES_PER_ROW; ey++) {
-          final boolean canExtend = isRowRunDirty(dirty, ey, runStart, runLen);
-          if (!canExtend) {
-            break;
-          }
-          clearRowRun(dirty, ey, runStart, runLen);
-          height++;
-        }
-
-        clearRowRun(dirty, ty, runStart, runLen);
-        final TileRect rect = new TileRect(runStart, ty, runLen, height);
-        rects.add(rect);
-      }
-    }
-
-    return rects;
-  }
-
-  private static boolean isRowRunDirty(final boolean[] dirty, final int row, final int start, final int len) {
-    for (int x = start; x < start + len; x++) {
-      final int idx = row * TILES_PER_ROW + x;
-      if (!dirty[idx]) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static void clearRowRun(final boolean[] dirty, final int row, final int start, final int len) {
-    for (int x = start; x < start + len; x++) {
-      final int idx = row * TILES_PER_ROW + x;
-      dirty[idx] = false;
-    }
-  }
-
-  private static BoundingBox computeUnionBoundingBox(final TileDirtyInfo[] tileInfos, final TileRect rect) {
-    int unionMinX = Integer.MAX_VALUE;
-    int unionMinY = Integer.MAX_VALUE;
-    int unionMaxX = Integer.MIN_VALUE;
-    int unionMaxY = Integer.MIN_VALUE;
-    int totalChanged = 0;
-
-    for (int ry = 0; ry < rect.tileRows; ry++) {
-      for (int rx = 0; rx < rect.tileCols; rx++) {
-        final int tileIdx = (rect.tileY + ry) * TILES_PER_ROW + (rect.tileX + rx);
-        final TileDirtyInfo info = tileInfos[tileIdx];
-
-        if (info == null || !info.dirty) {
-          continue;
-        }
-
-        if (info.minX < unionMinX) {
-          unionMinX = info.minX;
-        }
-        if (info.minY < unionMinY) {
-          unionMinY = info.minY;
-        }
-        if (info.maxX > unionMaxX) {
-          unionMaxX = info.maxX;
-        }
-        if (info.maxY > unionMaxY) {
-          unionMaxY = info.maxY;
-        }
-        totalChanged += info.changedPixels;
-      }
-    }
-
-    final boolean noChanges = unionMaxX < unionMinX;
-    if (noChanges) {
-      return new BoundingBox();
-    }
-
-    final int width = unionMaxX - unionMinX + 1;
-    final int height = unionMaxY - unionMinY + 1;
-    return new BoundingBox(unionMinX, unionMinY, width, height, totalChanged);
-  }
-
-  private byte[] extractPatchBytes(
-    final byte[] dithered,
-    final FrameLayout layout,
-    final int mapWallX,
-    final int mapWallY,
-    final int patchX,
-    final int patchY,
-    final int patchW,
-    final int patchH
-  ) {
-    final int size = patchW * patchH;
-    final byte[] patch = this.acquireBuffer(size);
-    int p = 0;
-
-    for (int yy = 0; yy < patchH; yy++) {
-      final int wallY = mapWallY + patchY + yy;
-      final int videoY = wallY - layout.yOff;
-      final boolean yIn = videoY >= 0 && videoY < layout.vidHeight;
-
-      for (int xx = 0; xx < patchW; xx++) {
-        final int wallX = mapWallX + patchX + xx;
-        final int videoX = wallX - layout.xOff;
-        patch[p++] = this.readDitheredPixel(dithered, layout, videoX, videoY, yIn);
-      }
-    }
-
-    return patch;
-  }
-
-  private boolean detectSceneChange(final DirtyAnalysisResult result) {
-    final boolean hasEnoughMaps = result.totalMaps > 0;
-    final float fraction = (float) result.majorChangeMaps / result.totalMaps;
-    final boolean isSceneChange = hasEnoughMaps && fraction >= SCENE_CHANGE_THRESHOLD;
-
-    if (isSceneChange && this.sceneChangeFramesRemaining == 0) {
-      this.sceneChangeFramesRemaining = SCENE_CHANGE_SPREAD_FRAMES;
-    }
-
-    return isSceneChange;
-  }
-
-  private ArrayList<PatchUpdate> collectAllUpdates(final ArrayList<PatchUpdate> frameUpdates) {
-    if (!this.deferredUpdates.isEmpty()) {
-      frameUpdates.addAll(this.deferredUpdates);
-      this.deferredUpdates.clear();
-    }
-    return frameUpdates;
-  }
-
-  private PriorityBuckets categorizePatchUpdates(final ArrayList<PatchUpdate> updates) {
-    final PriorityBuckets buckets = new PriorityBuckets();
-    final int majorTileThreshold = (int) (TILE * TILE * MAJOR_CHANGE_FRACTION);
-    final int lowChangeMax = MIN_CHANGE_THRESHOLD * 4;
-    final int lowAccumulatedMax = MIN_CHANGE_THRESHOLD * 16;
-    final int highAccumulatedThreshold = (MAP_PX * MAP_PX) / 2;
-
-    for (final PatchUpdate update : updates) {
-      if (update.staleness >= CRITICAL_STALENESS_FRAMES) {
-        buckets.critical.add(update);
-      } else if (update.changedPixels >= majorTileThreshold || update.accumulated >= highAccumulatedThreshold) {
-        buckets.high.add(update);
-      } else if (update.changedPixels < lowChangeMax && update.staleness == 0 && update.accumulated < lowAccumulatedMax) {
-        buckets.low.add(update);
-      } else {
-        buckets.normal.add(update);
-      }
-    }
-
-    buckets.critical.sort((a, b) -> Integer.compare(b.staleness, a.staleness));
-    buckets.high.sort((a, b) -> Integer.compare(b.priorityScore(), a.priorityScore()));
-    buckets.normal.sort((a, b) -> Integer.compare(b.priorityScore(), a.priorityScore()));
-
-    return buckets;
-  }
-
-  private int computeEffectiveBudget(final boolean inRecovery) {
-    if (inRecovery) {
-      return (int) (DEFAULT_MAX_BYTES_PER_FRAME * SCENE_CHANGE_BUDGET_MULTIPLIER);
-    }
-    return DEFAULT_MAX_BYTES_PER_FRAME;
-  }
-
-  private SendResult sendAllTiers(final PriorityBuckets buckets, final int budget, final boolean inRecovery) {
-    final SendResult result = new SendResult();
-    final Collection<MapDecoration> emptyDecorations = List.of();
-    final int criticalCap = DEFAULT_MAX_BYTES_PER_FRAME * 2;
-    int totalBytes = 0;
-
-    totalBytes = this.sendTier(buckets.critical, result, emptyDecorations, totalBytes, criticalCap);
-    totalBytes = this.sendTier(buckets.high, result, emptyDecorations, totalBytes, budget);
-    totalBytes = this.sendTier(buckets.normal, result, emptyDecorations, totalBytes, budget);
-
-    if (inRecovery) {
-      this.deferAll(buckets.low);
-    } else {
-      final int lowBudget = (int) (budget * 0.9);
-      this.sendTier(buckets.low, result, emptyDecorations, totalBytes, lowBudget);
-    }
-
-    return result;
-  }
-
-  private int sendTier(
-    final List<PatchUpdate> tier,
-    final SendResult result,
-    final Collection<MapDecoration> emptyDecorations,
-    int totalBytes,
-    final int maxBytes
-  ) {
-    for (final PatchUpdate update : tier) {
-      final int updateSize = update.dataSize();
-      final boolean overBudget = totalBytes + updateSize > maxBytes;
-      final boolean aboveMinimum = result.packets.size() >= MIN_UPDATES_PER_FRAME;
-
-      if (overBudget && aboveMinimum) {
-        this.deferUpdate(update);
-        continue;
+      final ForkJoinPool pool = this.ditherPool;
+      if (pool != null) {
+        pool.shutdownNow();
+        this.ditherPool = null;
       }
 
-      final MapId mapId = new MapId(update.mapIdInt);
-      final MapItemSavedData.MapPatch mapPatch = new MapItemSavedData.MapPatch(update.x, update.y, update.w, update.h, update.patchData);
-      final ClientboundMapItemDataPacket packet = new ClientboundMapItemDataPacket(mapId, (byte) 0, false, emptyDecorations, mapPatch);
-
-      result.packets.add(packet);
-      result.sent.add(update);
-      result.sentMapIds.add(update.mapIdInt);
-      totalBytes += updateSize;
-    }
-
-    return totalBytes;
-  }
-
-  private void deferAll(final List<PatchUpdate> updates) {
-    for (final PatchUpdate update : updates) {
-      this.deferUpdate(update);
+      // Clearing is part of the same transition: a restarted frame must be sent after this clear.
+      this.clearMaps();
+    } finally {
+      this.lock.unlock();
     }
   }
 
-  private void deferUpdate(final PatchUpdate update) {
-    final MapState state = this.mapStates.get(update.mapIdInt);
-    if (state != null) {
-      state.framesSinceLastSend++;
-      state.accumulatedChanges += update.changedPixels;
-    }
-
-    final PatchUpdate escalated = new PatchUpdate(
-      update.mapIdInt,
-      update.x,
-      update.y,
-      update.w,
-      update.h,
-      update.patchData,
-      update.changedPixels,
-      update.staleness + 1,
-      update.accumulated + update.changedPixels
-    );
-    this.deferredUpdates.add(escalated);
-  }
-
-  private void applyLastSentUpdates(final List<PatchUpdate> sentUpdates) {
-    for (final PatchUpdate sent : sentUpdates) {
-      final MapState state = this.mapStates.get(sent.mapIdInt);
-      if (state == null) {
-        continue;
-      }
-
-      int srcOff = 0;
-      for (int yy = 0; yy < sent.h; yy++) {
-        final int dstOff = (sent.y + yy) * MAP_PX + sent.x;
-        System.arraycopy(sent.patchData, srcOff, state.lastSentData, dstOff, sent.w);
-        srcOff += sent.w;
-      }
-
-      state.framesSinceLastSend = 0;
-      state.accumulatedChanges = 0;
-      state.initialized = true;
-    }
-  }
-
-  private void updateSkippedStaleness(final Set<Integer> sentMapIds, final FrameLayout layout) {
-    for (int my = layout.yLoopMin; my < layout.yLoopMax; my++) {
-      for (int mx = layout.xLoopMin; mx < layout.xLoopMax; mx++) {
-        final int mapIdInt = layout.mapIdAt(mx, my);
-        final boolean wasSent = sentMapIds.contains(mapIdInt);
-        if (wasSent) {
-          continue;
-        }
-
-        final MapState state = this.mapStates.get(mapIdInt);
-        if (state != null && state.initialized) {
-          state.framesSinceLastSend++;
-        }
-      }
-    }
-  }
-
-  private void incrementAllStaleness(final FrameLayout layout) {
-    for (int my = layout.yLoopMin; my < layout.yLoopMax; my++) {
-      for (int mx = layout.xLoopMin; mx < layout.xLoopMax; mx++) {
-        final int mapIdInt = layout.mapIdAt(mx, my);
-        final MapState state = this.mapStates.get(mapIdInt);
-        if (state != null && state.initialized) {
-          state.framesSinceLastSend++;
-        }
-      }
-    }
-  }
-
-  // parameter is List<?> to avoid leaking NMS Packet type annotations into the published bytecode signature,
-  // which breaks downstream compilation when consumers don't have NMS classes on the classpath.
-  @SuppressWarnings("unchecked")
-  private void dispatchPackets(final List<?> packets, final Collection<UUID> viewers) {
-    if (packets.isEmpty()) {
+  private void listenForJoins() {
+    if (this.joinListener != null) {
       return;
     }
 
-    final List<Packet<? super ClientGamePacketListener>> typed = (List<Packet<? super ClientGamePacketListener>>) packets;
-    for (int i = 0; i < typed.size(); i += BUNDLE_CHUNK) {
-      final int end = Math.min(i + BUNDLE_CHUNK, typed.size());
-      final List<Packet<? super ClientGamePacketListener>> chunk = typed.subList(i, end);
-      final ClientboundBundlePacket bundle = new ClientboundBundlePacket(chunk);
-      PacketUtils.sendPackets(viewers, bundle);
+    final Plugin plugin = BukkitModule.getPlugin();
+    final Listener listener = new Listener() {};
+    final EventExecutor executor = (_, _) -> this.sendToNewViewersLater(plugin);
+    final PluginManager pluginManager = Bukkit.getPluginManager();
+    pluginManager.registerEvent(PlayerJoinEvent.class, listener, EventPriority.MONITOR, executor, plugin);
+    this.joinListener = listener;
+  }
+
+  private void sendToNewViewersLater(final Plugin plugin) {
+    final BukkitScheduler scheduler = Bukkit.getScheduler();
+    scheduler.runTaskAsynchronously(plugin, () -> this.sendToNewViewers(plugin));
+  }
+
+  private void sendToNewViewers(final Plugin plugin) {
+    this.lock.lock();
+    try {
+      final DeltaMapEncoder currentEncoder = this.encoder;
+      if (currentEncoder == null) {
+        return;
+      }
+
+      final List<UUID> joined = this.sendToViewers(currentEncoder, List.of());
+      this.sendSnapshotAgainLater(plugin, joined);
+    } finally {
+      this.lock.unlock();
     }
   }
 
-  private void decrementSceneChangeCounter() {
-    if (this.sceneChangeFramesRemaining > 0) {
-      this.sceneChangeFramesRemaining--;
+  private void sendSnapshotAgainLater(final Plugin plugin, final List<UUID> joined) {
+    final long frame = this.processedFrames;
+    final BukkitScheduler scheduler = Bukkit.getScheduler();
+    scheduler.runTaskLaterAsynchronously(plugin, () -> this.sendSnapshotAgain(joined, frame), JOIN_RESEND_TICKS);
+  }
+
+  private void sendSnapshotAgain(final List<UUID> joined, final long frame) {
+    this.lock.lock();
+    try {
+      final DeltaMapEncoder currentEncoder = this.encoder;
+      if (currentEncoder == null || this.processedFrames > frame) {
+        return;
+      }
+
+      final Collection<UUID> viewers = this.configuration.getViewers();
+      final List<UUID> watching = joined.stream().filter(viewers::contains).toList();
+      if (!watching.isEmpty()) {
+        this.sendSnapshot(currentEncoder, watching);
+      }
+    } finally {
+      this.lock.unlock();
     }
   }
 
-  private byte[] acquireBuffer(final int minSize) {
-    for (int i = 0; i < this.patchPool.size(); i++) {
-      final byte[] buf = this.patchPool.get(i);
-      if (buf.length >= minSize) {
-        final int lastIdx = this.patchPool.size() - 1;
-        this.patchPool.set(i, this.patchPool.get(lastIdx));
-        this.patchPool.remove(lastIdx);
-        return buf;
+  private boolean markReleasedAndStopListening() {
+    this.lifecycleLock.lock();
+    try {
+      if (this.released) {
+        return false;
+      }
+
+      this.released = true;
+      this.stopListeningForJoins();
+
+      return true;
+    } finally {
+      this.lifecycleLock.unlock();
+    }
+  }
+
+  private void stopListeningForJoins() {
+    final Listener listener = this.joinListener;
+    if (listener == null) {
+      return;
+    }
+
+    HandlerList.unregisterAll(listener);
+    this.joinListener = null;
+  }
+
+  private void clearMaps() {
+    final Collection<UUID> viewers = this.configuration.getViewers();
+    final int startMapId = this.configuration.getMap();
+    final int columns = this.configuration.getMapBlockWidth();
+    final int rows = this.configuration.getMapBlockHeight();
+    final int mapCount = columns * rows;
+    MapPacketFactory.clear(viewers, startMapId, mapCount);
+  }
+
+  /**
+   * Resizes the frame if the configuration asks for it, dithers it, and sends only the changed parts of the maps
+   * to the viewers, within the byte budget. Viewers that just started watching receive the complete picture
+   * first. Frames that arrive after {@link #release()} are ignored.
+   *
+   * @param samples   the frame, which is resized in place if resizing is configured
+   * @param algorithm the dithering algorithm; a {@link ParallelDitherAlgorithm} runs on dedicated daemon threads
+   * @throws NullPointerException     if {@code samples} or {@code algorithm} is null
+   * @throws IllegalArgumentException if {@code algorithm} returns more or fewer colors than the frame has pixels
+   * @since 1.0.0
+   */
+  @Override
+  public void process(final ImageBuffer samples, final DitherAlgorithm algorithm) {
+    Preconditions.checkNotNull(samples, "Samples must not be null!");
+    Preconditions.checkNotNull(algorithm, "Dither algorithm must not be null!");
+
+    this.lock.lock();
+    try {
+      if (this.released) {
+        return;
+      }
+
+      this.ditherAndSendFrame(samples, algorithm);
+    } finally {
+      this.lock.unlock();
+    }
+  }
+
+  private void ditherAndSendFrame(final ImageBuffer samples, final DitherAlgorithm algorithm) {
+    this.resizeIfConfigured(samples);
+    final byte[] dithered = this.dither(samples, algorithm);
+
+    final int width = samples.getWidth();
+    final int height = samples.getHeight();
+    final DeltaMapEncoder currentEncoder = this.createEncoderIfLayoutChanged(width, height);
+    final List<MapTilePatch> patches = currentEncoder.encode(dithered);
+    this.sendToViewers(currentEncoder, patches);
+    this.processedFrames++;
+  }
+
+  private void resizeIfConfigured(final ImageBuffer samples) {
+    final boolean shouldResize = this.configuration.shouldResize();
+    if (!shouldResize) {
+      return;
+    }
+
+    final int width = this.configuration.getMapWidthResolution();
+    final int height = this.configuration.getMapHeightResolution();
+    final ResizeFilter filter = new ResizeFilter(width, height);
+    filter.applyFilter(samples);
+  }
+
+  private List<UUID> sendToViewers(final DeltaMapEncoder currentEncoder, final List<MapTilePatch> patches) {
+    final List<UUID> existingViewers = new ArrayList<>();
+    final List<UUID> newViewers = new ArrayList<>();
+    this.sortConnectedViewers(existingViewers, newViewers);
+
+    if (!existingViewers.isEmpty()) {
+      MapPacketFactory.send(existingViewers, patches);
+      this.rememberCoverage(patches);
+    }
+
+    if (!newViewers.isEmpty()) {
+      this.sendSnapshot(currentEncoder, newViewers);
+    }
+
+    return newViewers;
+  }
+
+  private void sendSnapshot(final DeltaMapEncoder currentEncoder, final List<UUID> viewers) {
+    /*
+     * A layout change forgets the viewer baseline, so old viewers also receive this reset. Keep historical cleanup
+     * available for viewers absent during earlier resizes, including when the snapshot is empty.
+     */
+    final List<MapTilePatch> currentSnapshot = currentEncoder.snapshot();
+    final List<MapTilePatch> snapshot = this.createHistoryClears(currentSnapshot);
+    snapshot.addAll(currentSnapshot);
+    MapPacketFactory.send(viewers, snapshot);
+    this.rememberCoverage(currentSnapshot);
+  }
+
+  private void rememberCoverage(final List<MapTilePatch> patches) {
+    for (final MapTilePatch patch : patches) {
+      final int mapId = patch.getMapId();
+      final BitSet pixels = this.sentPixels.computeIfAbsent(mapId, _ -> new BitSet(MapLayout.MAP_SIZE * MapLayout.MAP_SIZE));
+      this.setCoverage(pixels, patch, Coverage.COVERED);
+    }
+  }
+
+  // the exact union, not a bounding box, which would erase pixels this result never drew
+  private List<MapTilePatch> createHistoryClears(final List<MapTilePatch> snapshot) {
+    final Map<Integer, BitSet> uncovered = new TreeMap<>();
+    for (final Map.Entry<Integer, BitSet> entry : this.sentPixels.entrySet()) {
+      final int mapId = entry.getKey();
+      final BitSet pixels = entry.getValue();
+      final BitSet copy = (BitSet) pixels.clone();
+      uncovered.put(mapId, copy);
+    }
+
+    for (final MapTilePatch patch : snapshot) {
+      final int mapId = patch.getMapId();
+      final BitSet pixels = uncovered.get(mapId);
+      if (pixels != null) {
+        this.setCoverage(pixels, patch, Coverage.UNCOVERED);
       }
     }
-    return new byte[minSize];
+
+    final List<MapTilePatch> clears = new ArrayList<>();
+    for (final Map.Entry<Integer, BitSet> entry : uncovered.entrySet()) {
+      final int mapId = entry.getKey();
+      final BitSet pixels = entry.getValue();
+      this.appendClearRectangles(mapId, pixels, clears);
+    }
+
+    return clears;
   }
 
-  private void trimPool() {
-    while (this.patchPool.size() > MAX_POOL_SIZE) {
-      final int lastIdx = this.patchPool.size() - 1;
-      this.patchPool.remove(lastIdx);
+  private void setCoverage(final BitSet pixels, final MapTilePatch patch, final Coverage coverage) {
+    final int left = patch.getX();
+    final int top = patch.getY();
+    final int width = patch.getWidth();
+    final int height = patch.getHeight();
+    for (int row = 0; row < height; row++) {
+      final int start = (top + row) * MapLayout.MAP_SIZE + left;
+      pixels.set(start, start + width, coverage == Coverage.COVERED);
     }
+  }
+
+  private void appendClearRectangles(final int mapId, final BitSet pixels, final List<MapTilePatch> clears) {
+    final int size = MapLayout.MAP_SIZE;
+    int first = pixels.nextSetBit(0);
+    while (first >= 0) {
+      final int left = first % size;
+      final int top = first / size;
+      final int nextClear = pixels.nextClearBit(first);
+      final int right = Math.min(nextClear, (top + 1) * size);
+      final int width = right - first;
+      final int height = this.clearRunHeight(pixels, left, top, width);
+      final byte[] transparent = new byte[width * height];
+      final MapTilePatch clear = MapTilePatch.of(mapId, left, top, width, height, transparent);
+      clears.add(clear);
+      this.setCoverage(pixels, clear, Coverage.UNCOVERED);
+      first = pixels.nextSetBit(0);
+    }
+  }
+
+  private int clearRunHeight(final BitSet pixels, final int left, final int top, final int width) {
+    final int size = MapLayout.MAP_SIZE;
+    int height = 1;
+    while (top + height < size) {
+      final int nextRowStart = (top + height) * size + left;
+      final int nextRowClear = pixels.nextClearBit(nextRowStart);
+      if (nextRowClear < nextRowStart + width) {
+        break;
+      }
+      height++;
+    }
+
+    return height;
+  }
+
+  private void sortConnectedViewers(final List<UUID> existingViewers, final List<UUID> newViewers) {
+    final Collection<UUID> viewers = this.configuration.getViewers();
+    final Set<UUID> connectedViewers = new HashSet<>();
+    for (final UUID viewer : viewers) {
+      final @Nullable Object connection = PacketUtils.findConnectionIdentity(viewer).orElse(null);
+      if (connection == null) {
+        continue;
+      }
+      connectedViewers.add(viewer);
+      final Object previous = this.activeViewers.put(viewer, connection);
+      final boolean alreadyWatching = connection.equals(previous);
+      final List<UUID> group = alreadyWatching ? existingViewers : newViewers;
+      group.add(viewer);
+    }
+
+    final Set<UUID> activeViewerIds = this.activeViewers.keySet();
+    activeViewerIds.retainAll(connectedViewers);
+  }
+
+  private DeltaMapEncoder createEncoderIfLayoutChanged(final int width, final int height) {
+    final int startMapId = this.configuration.getMap();
+    final int columns = this.configuration.getMapBlockWidth();
+    final int rows = this.configuration.getMapBlockHeight();
+    final DeltaMapEncoder currentEncoder = this.encoder;
+    if (currentEncoder != null) {
+      final MapLayout currentLayout = currentEncoder.getLayout();
+      final boolean layoutUnchanged = currentLayout.matches(startMapId, columns, rows, width, height);
+      if (layoutUnchanged) {
+        return currentEncoder;
+      }
+    }
+
+    final MapLayout layout = MapLayout.of(startMapId, columns, rows, width, height);
+    final DeltaMapEncoder createdEncoder = new DeltaMapEncoder(layout, this.maximumBytesPerFrame);
+    this.encoder = createdEncoder;
+    this.activeViewers.clear();
+
+    return createdEncoder;
   }
 
   private byte[] dither(final ImageBuffer samples, final DitherAlgorithm algorithm) {
-    if (algorithm instanceof final ParallelDitherAlgorithm parallel) {
-      return parallel.ditherIntoBytes(samples, this.ditherPool);
+    if (algorithm instanceof final ParallelDitherAlgorithm parallelAlgorithm) {
+      ForkJoinPool pool = this.ditherPool;
+      if (pool == null) {
+        pool = this.createDitherPool();
+        this.ditherPool = pool;
+      }
+
+      return parallelAlgorithm.ditherIntoBytes(samples, pool);
     }
+
     return algorithm.ditherIntoBytes(samples);
   }
 
-  private void sendFullFrame(final ImageBuffer samples, final DitherAlgorithm algorithm) {
-    final byte[] dithered = this.dither(samples, algorithm);
-
-    final int vidWidth = this.mapConfiguration.getMapWidthResolution();
-    final int vidHeight = this.mapConfiguration.getMapHeightResolution();
-    final int mapBlockWidth = this.mapConfiguration.getMapBlockWidth();
-    final int mapBlockHeight = this.mapConfiguration.getMapBlockHeight();
-    final int mapStartId = this.mapConfiguration.getMap();
-    final Collection<UUID> viewers = this.mapConfiguration.getViewers();
-
-    final int pixW = mapBlockWidth << 7;
-    final int pixH = mapBlockHeight << 7;
-    final int xOff = (pixW - vidWidth) >> 1;
-    final int yOff = (pixH - vidHeight) >> 1;
-
-    final Collection<MapDecoration> emptyDecorations = List.of();
-    final ArrayList<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
-
-    for (int my = 0; my < mapBlockHeight; my++) {
-      for (int mx = 0; mx < mapBlockWidth; mx++) {
-        final int mapIdInt = mapStartId + my * mapBlockWidth + mx;
-        final int mapWallX = mx << 7;
-        final int mapWallY = my << 7;
-
-        final byte[] mapData = this.extractFullMapData(dithered, vidWidth, vidHeight, mapWallX, mapWallY, xOff, yOff);
-        this.updateMapStateFullFrame(mapIdInt, mapData);
-
-        final MapItemSavedData.MapPatch patch = new MapItemSavedData.MapPatch(0, 0, MAP_PX, MAP_PX, mapData);
-        final MapId id = new MapId(mapIdInt);
-        final ClientboundMapItemDataPacket packet = new ClientboundMapItemDataPacket(id, (byte) 0, false, emptyDecorations, patch);
-        packets.add(packet);
-      }
-    }
-
-    this.dispatchPackets(packets, viewers);
+  private ForkJoinPool createDitherPool() {
+    final Runtime runtime = Runtime.getRuntime();
+    final int processors = runtime.availableProcessors();
+    final int parallelism = Math.max(MINIMUM_PARALLELISM, processors / PROCESSORS_PER_DITHER_THREAD - 1);
+    final ForkJoinPool.ForkJoinWorkerThreadFactory threadFactory = this::createDitherThread;
+    final Thread.UncaughtExceptionHandler exceptionHandler = this::logUncaughtException;
+    return new ForkJoinPool(parallelism, threadFactory, exceptionHandler, false);
   }
 
-  private byte[] extractFullMapData(
-    final byte[] dithered,
-    final int vidWidth,
-    final int vidHeight,
-    final int mapWallX,
-    final int mapWallY,
-    final int xOff,
-    final int yOff
-  ) {
-    final byte[] mapData = new byte[MAP_PX * MAP_PX];
-
-    for (int ly = 0; ly < MAP_PX; ly++) {
-      final int videoY = mapWallY + ly - yOff;
-      final boolean yIn = videoY >= 0 && videoY < vidHeight;
-      if (!yIn) {
-        continue;
-      }
-
-      for (int lx = 0; lx < MAP_PX; lx++) {
-        final int videoX = mapWallX + lx - xOff;
-        final boolean xIn = videoX >= 0 && videoX < vidWidth;
-        if (xIn) {
-          final int srcIdx = videoY * vidWidth + videoX;
-          final int dstIdx = ly * MAP_PX + lx;
-          mapData[dstIdx] = dithered[srcIdx];
-        }
-      }
-    }
-
-    return mapData;
+  private void logUncaughtException(final Thread thread, final Throwable failure) {
+    final String threadName = thread.getName();
+    LOGGER.error("Map dithering thread {} failed with an uncaught exception.", threadName, failure);
   }
 
-  private void updateMapStateFullFrame(final int mapIdInt, final byte[] mapData) {
-    final MapState state = this.mapStates.computeIfAbsent(mapIdInt, k -> new MapState());
-    System.arraycopy(mapData, 0, state.lastSentData, 0, MAP_PX * MAP_PX);
-    state.initialized = true;
-    state.framesSinceLastSend = 0;
-    state.accumulatedChanges = 0;
+  private ForkJoinWorkerThread createDitherThread(final ForkJoinPool pool) {
+    final ForkJoinPool.ForkJoinWorkerThreadFactory defaultFactory = ForkJoinPool.defaultForkJoinWorkerThreadFactory;
+    final ForkJoinWorkerThread thread = defaultFactory.newThread(pool);
+    final int poolIndex = thread.getPoolIndex();
+    thread.setDaemon(true);
+    thread.setName(DITHER_THREAD_NAME_PREFIX + poolIndex);
+    return thread;
   }
 
-  private void sendClearPackets() {
-    final int start = this.mapConfiguration.getMap();
-    final int mapWidth = this.mapConfiguration.getMapBlockWidth();
-    final int mapHeight = this.mapConfiguration.getMapBlockHeight();
-    final int totalMaps = mapWidth * mapHeight;
-    final int end = start + totalMaps;
-    final Collection<UUID> viewers = this.mapConfiguration.getViewers();
-    final Collection<MapDecoration> emptyDecorations = List.of();
-
-    final byte[] clearData = new byte[MAP_PX * MAP_PX];
-    final MapItemSavedData.MapPatch clearPatch = new MapItemSavedData.MapPatch(0, 0, MAP_PX, MAP_PX, clearData);
-    final ClientboundMapItemDataPacket[] emptyPackets = new ClientboundMapItemDataPacket[totalMaps];
-
-    for (int i = start; i < end; i++) {
-      final MapId id = new MapId(i);
-      final int idx = i - start;
-      emptyPackets[idx] = new ClientboundMapItemDataPacket(id, (byte) 0, false, emptyDecorations, clearPatch);
+  /**
+   * Requests a complete snapshot for every connected viewer on the next processed frame. Repeated requests before
+   * that frame coalesce. The encoder's delta history and the coverage used for resize cleanup are retained.
+   * This request sends no packets itself, shares the processing lock, and does not resume a released result.
+   * The snapshot is additional to the ordinary delta byte budget.
+   *
+   * @since 1.0.0
+   */
+  public void refresh() {
+    this.lock.lock();
+    try {
+      this.activeViewers.clear();
+    } finally {
+      this.lock.unlock();
     }
+  }
 
-    PacketUtils.sendPackets(viewers, emptyPackets);
+  private enum Coverage {
+    COVERED,
+    UNCOVERED,
   }
 }

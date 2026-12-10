@@ -17,50 +17,58 @@
  */
 package me.brandonli.mcav.media.player.pipeline.builder;
 
+import com.google.common.base.Preconditions;
 import java.util.ArrayList;
 import java.util.List;
 import me.brandonli.mcav.media.player.pipeline.filter.Filter;
 import me.brandonli.mcav.media.player.pipeline.step.PipelineStep;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
-/**
- * An abstract builder class for constructing instances of {@link PipelineStep} implementations in a sequential manner.
- *
- * @param <T> the type representing the data to be processed in the pipeline
- * @param <M> the type representing the metadata associated with the data
- * @param <F> the type of filters implementing the {@link Filter} interface used in the pipeline
- * @param <S> the type of {@link PipelineStep} to be built by this builder
- */
-public abstract class AbstractPipelineStepBuilder<T, M, F extends Filter<T, M>, S extends PipelineStep<T, M, S>> {
+abstract class AbstractPipelineStepBuilder<
+  DataType,
+  MetadataType,
+  FilterType extends Filter<DataType, MetadataType>,
+  StepType extends PipelineStep<DataType, MetadataType, StepType>,
+  BuilderType
+> {
 
-  /**
-   * A list of filters that will be applied in the pipeline step.
-   */
-  protected final List<F> filters;
+  private final List<FilterType> filters;
 
-  /**
-   * Constructs a new instance of the {@link AbstractPipelineStepBuilder} with an empty list of filters.
-   */
-  protected AbstractPipelineStepBuilder() {
+  AbstractPipelineStepBuilder() {
     this.filters = new ArrayList<>();
   }
 
-  /**
-   * Adds the specified filter to the pipeline and returns the builder instance for chaining.
-   *
-   * @param filter the filter to be added to the processing pipeline
-   * @return the current instance of the builder to allow for method chaining
-   */
-  public AbstractPipelineStepBuilder<T, M, F, S> then(final F filter) {
+  public BuilderType then(final FilterType filter) {
+    Preconditions.checkNotNull(filter, "Filter must not be null!");
+
     this.filters.add(filter);
-    return this;
+    return this.self();
   }
 
-  /**
-   * Constructs and returns a new instance of the pipeline step of type {@code S}.
-   *
-   * @return a fully constructed pipeline step of type {@code S}, representing the
-   * sequence of filters added to the builder, or a no-operation pipeline
-   * step if no filters were added.
-   */
-  public abstract S build();
+  public int size() {
+    return this.filters.size();
+  }
+
+  public StepType build() {
+    final int count = this.filters.size();
+    if (count == 0) {
+      return this.createEmptyStep();
+    }
+
+    final int lastIndex = count - 1;
+    final FilterType last = this.filters.get(lastIndex);
+    StepType chain = this.createStep(null, last);
+    for (int filterIndex = lastIndex - 1; filterIndex >= 0; filterIndex--) {
+      final FilterType filter = this.filters.get(filterIndex);
+      chain = this.createStep(chain, filter);
+    }
+
+    return chain;
+  }
+
+  abstract StepType createStep(final @Nullable StepType next, final FilterType filter);
+
+  abstract StepType createEmptyStep();
+
+  abstract BuilderType self();
 }

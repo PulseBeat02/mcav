@@ -18,21 +18,27 @@
 package me.brandonli.mcav.bukkit.resourcepack.provider.netty;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.bukkit.BukkitException;
 
 /**
- * Represents an exception that occurs while injecting into the Netty pipeline.
+ * Thrown when a resource pack cannot be served on the Minecraft port, for example because the pack file does not
+ * exist.
+ *
+ * <p>A plugin can write the pack before starting the hosting again, or catch it together with its other startup
+ * failures and disable itself cleanly.
+ *
+ * @since 1.0.0
  */
-public class InjectorException extends AssertionError {
+public final class InjectorException extends BukkitException {
 
   @Serial
   private static final long serialVersionUID = 180052351920535948L;
 
-  InjectorException(final @Nullable String message) {
+  InjectorException(final String message) {
     super(message);
   }
 
-  InjectorException(final @Nullable String message, final @Nullable Throwable cause) {
+  InjectorException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

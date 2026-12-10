@@ -1,9 +1,143 @@
-'use client';
+/*
+ * This file is part of mcav, a media playback library for Java
+ * Copyright (C) Brandon Li <https://brandonli.me/>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import styles from './page.module.css';
+"use client";
 
-interface MediaInfo {
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import styles from "./page.module.css";
+
+const MEDIA_PATH: string = "/media";
+const AUDIO_PATH: string = "/audio";
+
+const SECURE_PROTOCOL: string = "https:";
+const SECURE_SOCKET_SCHEME: string = "wss";
+const SOCKET_SCHEME: string = "ws";
+
+const GITHUB_URL: string = "https://github.com/PulseBeat02/mcav";
+const DOCUMENTATION_URL: string = "https://mcav.readthedocs.io/en/latest/intro.html";
+
+const STREAM_ENCODING: string = "16bitInt";
+const STREAM_CHANNELS: number = 2;
+const STREAM_SAMPLE_RATE: number = 48000;
+const FLUSHING_TIME_MILLISECONDS: number = 2000;
+
+const BYTES_PER_SAMPLE: number = 2;
+const LITTLE_ENDIAN: boolean = true;
+const SAMPLE_SCALE: number = 32768.0;
+
+const MAXIMUM_BUFFERED_SAMPLES: number = 480000;
+const TRIMMED_BUFFER_SAMPLES: number = MAXIMUM_BUFFERED_SAMPLES / 2;
+
+const IDLE_FLUSH_MILLISECONDS: number = 3000;
+
+const CUSHION_SECONDS: number = 0.1;
+const MAXIMUM_LEAD_SECONDS: number = 0.5;
+
+const FADE_IN_FRAMES: number = 64;
+
+const WAVEFORM_POINTS: number = 256;
+const WAVEFORM_GAIN: number = 2;
+const WAVEFORM_STEP: number = 4;
+
+const PREVIOUS_PEAK_WEIGHT: number = 0.85;
+const CURRENT_PEAK_WEIGHT: number = 0.15;
+
+const HUE_STEP_DEGREES: number = 0.5;
+const FULL_CIRCLE_DEGREES: number = 360;
+const HUE_REDRAW_DEGREES: number = 5;
+const MIDDLE_HUE_OFFSET_DEGREES: number = 60;
+const END_HUE_OFFSET_DEGREES: number = 120;
+
+const CANVAS_CONTEXT_TYPE: CanvasContextType = "2d";
+
+const BACKGROUND_COLOR: string = "#000";
+const COLOR_SATURATION: string = "100%";
+const COLOR_LIGHTNESS: string = "50%";
+const FILL_OPACITY: number = 0.2;
+const START_COLOR_STOP: number = 0;
+const MIDDLE_COLOR_STOP: number = 0.5;
+const END_COLOR_STOP: number = 1;
+const LINE_WIDTH: number = 2;
+
+const VERTICAL_CENTER: number = 0.5;
+const AMPLITUDE_HEIGHT_FRACTION: number = 0.4;
+
+const DEFAULT_PIXEL_RATIO: number = 1;
+const MINIMUM_CANVAS_PIXELS: number = 1;
+
+const VISIBLE_DISPLAY: string = "block";
+const HIDDEN_DISPLAY: string = "none";
+
+const METADATA_REFRESH_MILLISECONDS: number = 5000;
+const HEARTBEAT_MILLISECONDS: number = 30000;
+const CONNECT_DELAY_MILLISECONDS: number = 100;
+const TITLE_MEASURE_DELAY_MILLISECONDS: number = 100;
+
+const MAXIMUM_RECONNECT_ATTEMPTS: number = 5;
+const RECONNECT_BASE_DELAY_MILLISECONDS: number = 1000;
+const RECONNECT_BACKOFF_FACTOR: number = 2;
+const MAXIMUM_RECONNECT_DELAY_MILLISECONDS: number = 30000;
+
+const MINIMUM_VOLUME: number = 0;
+const MAXIMUM_VOLUME: number = 100;
+const DECIMAL_RADIX: number = 10;
+
+const THUMBNAIL_SIZE: number = 128;
+
+const SECONDS_PER_HOUR: number = 3600;
+const SECONDS_PER_MINUTE: number = 60;
+const TIME_FIELD_LENGTH: number = 2;
+const TIME_FIELD_PADDING: string = "0";
+
+const MILLION: number = 1000000;
+const THOUSAND: number = 1000;
+const COUNT_FRACTION_DIGITS: number = 1;
+const MILLIONS_SUFFIX: string = "M";
+const THOUSANDS_SUFFIX: string = "K";
+
+const UPLOAD_DATE_PATTERN: RegExp = /(\d{4})(\d{2})(\d{2})/;
+const ISO_DATE_REPLACEMENT: string = "$1-$2-$3";
+const DATE_LOCALE: string = "en-US";
+const DATE_FORMAT: Intl.DateTimeFormatOptions = {year: "numeric", month: "short", day: "numeric"};
+
+const DISCONNECTED_STATUS: string = "Disconnected";
+const WAITING_TITLE: string = "Waiting for stream...";
+const CONNECT_PROMPT: string = "Connect to start streaming";
+const UNKNOWN_TITLE: string = "Unknown Title";
+const UNKNOWN_ARTIST: string = "Unknown Artist";
+const UNKNOWN_DATE: string = "Unknown date";
+const NO_DESCRIPTION: string = "No description available";
+
+const UNKNOWN_MEDIA_INFORMATION: MediaInformation = {
+    title: UNKNOWN_TITLE,
+    uploader: UNKNOWN_ARTIST,
+    description: NO_DESCRIPTION,
+    thumbnail: undefined,
+    duration: 0,
+    view_count: 0,
+    like_count: 0,
+    upload_date: undefined
+};
+
+type CanvasContextType = "2d";
+
+type MediaInformation = {
     title?: string;
     uploader?: string;
     channel?: string;
@@ -13,712 +147,1024 @@ interface MediaInfo {
     duration?: number;
     view_count?: number;
     like_count?: number;
-    upload_date?: string | null;
-}
+    upload_date?: string;
+};
 
-interface PCMProcessorOptions {
+type PcmProcessorOptions = {
     encoding?: string;
     channels?: number;
     sampleRate?: number;
     flushingTime?: number;
-    audioCtx?: AudioContext;
-}
+    audioContext?: AudioContext;
+};
 
-class PCMProcessor {
-    private options: Required<PCMProcessorOptions>;
+type VisualizerData = {
+    smoothedData: Float32Array;
+    hue: number;
+};
+
+type WebkitWindow = typeof window & {
+    webkitAudioContext: typeof AudioContext;
+};
+
+const createAudioContext = (): AudioContext => {
+    if ("webkitAudioContext" in window) {
+        const webkitWindow: WebkitWindow = window as WebkitWindow;
+        return new webkitWindow.webkitAudioContext();
+    }
+
+    return new AudioContext();
+};
+
+class PcmProcessor {
+    private options: Required<PcmProcessorOptions>;
+    private audioContext: AudioContext;
+    private gainNode: GainNode;
+    private activeSources: Set<AudioBufferSourceNode>;
+
     private samples: Float32Array;
-    private audioCtx: AudioContext;
     private waveformData: Float32Array;
     private smoothedData: Float32Array;
-    public isDestroyed: boolean = false;
-    private activeSources: Set<AudioBufferSourceNode> = new Set();
-    private hue: number = 0;
-    public gainNode: GainNode;
+    private destroyed: boolean;
+    private hue: number;
     private startTime: number;
+    private scheduledAt: number;
     private processingTimestamp: number;
-    private maxBufferSize: number = 480000;
 
-    constructor(options: PCMProcessorOptions) {
+    constructor(options: PcmProcessorOptions) {
         this.options = {
-            encoding: options.encoding || '16bitInt',
-            channels: options.channels || 2,
-            sampleRate: options.sampleRate || 48000,
-            flushingTime: options.flushingTime || 2000,
-            audioCtx: options.audioCtx || (
-                'webkitAudioContext' in window
-                    ? new (window as typeof window & { webkitAudioContext: typeof AudioContext }).webkitAudioContext()
-                    : new AudioContext()
-            )
+            encoding: options.encoding || STREAM_ENCODING,
+            channels: options.channels || STREAM_CHANNELS,
+            sampleRate: options.sampleRate || STREAM_SAMPLE_RATE,
+            flushingTime: options.flushingTime || FLUSHING_TIME_MILLISECONDS,
+            audioContext: options.audioContext || createAudioContext()
         };
         this.samples = new Float32Array();
-        this.audioCtx = this.options.audioCtx;
-        this.waveformData = new Float32Array(256);
-        this.smoothedData = new Float32Array(256);
+        this.destroyed = false;
+        this.audioContext = this.options.audioContext;
+        this.waveformData = new Float32Array(WAVEFORM_POINTS);
+        this.smoothedData = new Float32Array(WAVEFORM_POINTS);
+        this.activeSources = new Set();
+        this.hue = 0;
+        this.scheduledAt = -1;
 
-        this.gainNode = this.audioCtx.createGain();
-        this.gainNode.connect(this.audioCtx.destination);
-        this.startTime = this.audioCtx.currentTime;
+        this.gainNode = this.audioContext.createGain();
+        this.gainNode.connect(this.audioContext.destination);
+        this.startTime = this.audioContext.currentTime;
         this.processingTimestamp = Date.now();
     }
 
     feed(data: ArrayBuffer): void {
-        if (this.isDestroyed) return;
-
-        const currentTime = Date.now();
-        if (currentTime - this.processingTimestamp > 3000) {
-            this.flush();
-        }
-        this.processingTimestamp = currentTime;
-
-        const view = new DataView(data);
-        const float32Array = new Float32Array(data.byteLength / 2);
-        for (let i = 0; i < float32Array.length; i++) {
-            const int16 = view.getInt16(i * 2, true);
-            float32Array[i] = int16 / 32768.0;
+        if (this.destroyed) {
+            return;
         }
 
-        this.updateVisualizer(float32Array);
+        this.flushWhenIdle();
+        const decodedSamples: Float32Array = this.decode(data);
+        this.updateVisualizer(decodedSamples);
+        this.append(decodedSamples);
 
-        if (this.samples.length > this.maxBufferSize) {
-            const keepSamples = Math.floor(this.maxBufferSize / 2);
-            this.samples = this.samples.slice(-keepSamples);
+        if (this.isClockStopped()) {
+            this.keepNewestSound();
+            return;
         }
 
-        const newSamples = new Float32Array(this.samples.length + float32Array.length);
-        newSamples.set(this.samples);
-        newSamples.set(float32Array, this.samples.length);
-        this.samples = newSamples;
-
-        if (this.samples.length / this.options.channels > this.options.sampleRate / 2) {
+        const bufferedFrames: number = this.samples.length / this.options.channels;
+        if (bufferedFrames > this.cushionFrames()) {
             this.play();
         }
     }
 
-    private updateVisualizer(data: Float32Array): void {
-        if (this.isDestroyed) return;
+    private flushWhenIdle(): void {
+        const currentTime: number = Date.now();
+        if (currentTime - this.processingTimestamp > IDLE_FLUSH_MILLISECONDS) {
+            this.flush();
+        }
 
-        const samplesPerPoint = Math.floor(data.length / this.waveformData.length);
-        for (let i = 0; i < this.waveformData.length; i++) {
-            let max = 0;
-            for (let j = 0; j < samplesPerPoint; j++) {
-                const idx = i * samplesPerPoint + j;
-                if (idx < data.length) {
-                    max = Math.max(max, Math.abs(data[idx]));
-                }
-            }
-            this.waveformData[i] = max * 2;
-            this.smoothedData[i] = this.smoothedData[i] * 0.85 + this.waveformData[i] * 0.15;
+        this.processingTimestamp = currentTime;
+    }
+
+    private decode(data: ArrayBuffer): Float32Array {
+        const view: DataView = new DataView(data);
+        const decodedSamples: Float32Array = new Float32Array(data.byteLength / BYTES_PER_SAMPLE);
+        for (let i: number = 0; i < decodedSamples.length; i++) {
+            const sample: number = view.getInt16(i * BYTES_PER_SAMPLE, LITTLE_ENDIAN);
+            decodedSamples[i] = sample / SAMPLE_SCALE;
+        }
+
+        return decodedSamples;
+    }
+
+    private updateVisualizer(data: Float32Array): void {
+        if (this.destroyed) {
+            return;
+        }
+
+        const samplesPerPoint: number = Math.floor(data.length / this.waveformData.length);
+        for (let i: number = 0; i < this.waveformData.length; i++) {
+            const peak: number = this.findPeak(data, i * samplesPerPoint, samplesPerPoint);
+            this.waveformData[i] = peak * WAVEFORM_GAIN;
+            this.smoothedData[i] = this.smoothedData[i] * PREVIOUS_PEAK_WEIGHT + this.waveformData[i] * CURRENT_PEAK_WEIGHT;
         }
     }
 
-    getVisualizerData(): { smoothedData: Float32Array; hue: number } {
-        this.hue = (this.hue + 0.5) % 360;
-        return {smoothedData: this.smoothedData, hue: this.hue};
+    private findPeak(data: Float32Array, start: number, length: number): number {
+        const end: number = Math.min(start + length, data.length);
+        let peak: number = 0;
+        for (let i: number = start; i < end; i++) {
+            peak = Math.max(peak, Math.abs(data[i]));
+        }
+
+        return peak;
+    }
+
+    private append(decodedSamples: Float32Array): void {
+        if (this.samples.length > MAXIMUM_BUFFERED_SAMPLES) {
+            this.samples = this.samples.slice(-TRIMMED_BUFFER_SAMPLES);
+        }
+
+        const newSamples: Float32Array = new Float32Array(this.samples.length + decodedSamples.length);
+        newSamples.set(this.samples);
+        newSamples.set(decodedSamples, this.samples.length);
+        this.samples = newSamples;
+    }
+
+    private isClockStopped(): boolean {
+        // Chrome reports a starting context as running before its audio device runs
+        return this.audioContext.state !== "running" || this.audioContext.currentTime === this.scheduledAt;
+    }
+
+    private keepNewestSound(): void {
+        const channels: number = this.options.channels;
+        const extraFrames: number = Math.floor(this.samples.length / channels) - this.cushionFrames();
+        if (extraFrames > 0) {
+            this.samples = this.samples.slice(extraFrames * channels);
+        }
+    }
+
+    private cushionFrames(): number {
+        return Math.floor(this.options.sampleRate * CUSHION_SECONDS);
+    }
+
+    advanceHue(): void {
+        this.hue = (this.hue + HUE_STEP_DEGREES) % FULL_CIRCLE_DEGREES;
     }
 
     private play(): void {
-        if (this.samples.length === 0 || this.isDestroyed) return;
-
-        const bufferSource = this.audioCtx.createBufferSource();
-        const length = this.samples.length / this.options.channels;
-        const audioBuffer = this.audioCtx.createBuffer(
-            this.options.channels,
-            length,
-            this.options.sampleRate
-        );
-
-        for (let channel = 0; channel < this.options.channels; channel++) {
-            const audioData = audioBuffer.getChannelData(channel);
-            let offset = channel;
-            let decrement = 50;
-            for (let i = 0; i < length; i++) {
-                audioData[i] = this.samples[offset];
-                if (i < 50) {
-                    audioData[i] = (audioData[i] * i) / 50;
-                }
-                if (i >= (length - 51)) {
-                    audioData[i] = (audioData[i] * decrement--) / 50;
-                }
-                offset += this.options.channels;
-            }
+        if (this.samples.length === 0 || this.destroyed) {
+            return;
         }
 
-        if (this.startTime < this.audioCtx.currentTime) {
-            this.startTime = this.audioCtx.currentTime;
+        const channels: number = this.options.channels;
+        const length: number = Math.floor(this.samples.length / channels);
+        if (length === 0) {
+            return;
         }
 
+        const audioBuffer: AudioBuffer = this.audioContext.createBuffer(channels, length, this.options.sampleRate);
+        const now: number = this.audioContext.currentTime;
+        const late: boolean = this.startTime - now > MAXIMUM_LEAD_SECONDS;
+        if (late) {
+            this.stopQueued();
+        }
+
+        const underrun: boolean = late || this.startTime < now;
+        if (underrun) {
+            this.startTime = now + CUSHION_SECONDS;
+        }
+
+        this.fillChannels(audioBuffer, length);
+
+        if (underrun) {
+            this.fadeInChannels(audioBuffer, length);
+        }
+
+        this.schedule(audioBuffer);
+        this.scheduledAt = now;
+        this.samples = this.samples.slice(length * channels);
+    }
+
+    private stopQueued(): void {
+        for (const source of this.activeSources) {
+            this.stopSource(source);
+        }
+
+        this.activeSources.clear();
+    }
+
+    private stopSource(source: AudioBufferSourceNode): void {
+        try {
+            source.stop(this.audioContext.currentTime);
+        } catch {
+            // stop() throws for a source that never started
+        }
+    }
+
+    private fillChannels(audioBuffer: AudioBuffer, length: number): void {
+        const channels: number = this.options.channels;
+        for (let channel: number = 0; channel < channels; channel++) {
+            const audioData: Float32Array = audioBuffer.getChannelData(channel);
+            this.fillChannel(audioData, channel, length);
+        }
+    }
+
+    private fillChannel(audioData: Float32Array, channel: number, length: number): void {
+        const channels: number = this.options.channels;
+        let offset: number = channel;
+        for (let i: number = 0; i < length; i++) {
+            audioData[i] = this.samples[offset];
+            offset += channels;
+        }
+    }
+
+    private fadeInChannels(audioBuffer: AudioBuffer, length: number): void {
+        const fade: number = Math.min(FADE_IN_FRAMES, length);
+        for (let channel: number = 0; channel < this.options.channels; channel++) {
+            const audioData: Float32Array = audioBuffer.getChannelData(channel);
+            this.fadeIn(audioData, fade);
+        }
+    }
+
+    private fadeIn(audioData: Float32Array, fade: number): void {
+        for (let i: number = 0; i < fade; i++) {
+            audioData[i] = (audioData[i] * i) / fade;
+        }
+    }
+
+    private schedule(audioBuffer: AudioBuffer): void {
+        const bufferSource: AudioBufferSourceNode = this.audioContext.createBufferSource();
         bufferSource.buffer = audioBuffer;
         bufferSource.connect(this.gainNode);
-
         this.activeSources.add(bufferSource);
-
-        bufferSource.onended = () => {
-            this.activeSources.delete(bufferSource);
-        };
-
+        bufferSource.onended = (): boolean => this.activeSources.delete(bufferSource);
         bufferSource.start(this.startTime);
         this.startTime += audioBuffer.duration;
-        this.samples = new Float32Array();
     }
 
     destroy(): void {
-        this.isDestroyed = true;
-
-        this.activeSources.forEach(source => {
-            try {
-                source.stop(this.audioCtx.currentTime);
-                source.disconnect();
-            } catch {
-            }
-        });
-        this.activeSources.clear();
-
-        if (this.gainNode) {
-            try {
-                this.gainNode.disconnect();
-            } catch {
-            }
+        this.destroyed = true;
+        for (const source of this.activeSources) {
+            this.releaseSource(source);
         }
 
+        this.activeSources.clear();
+        this.disconnectGain();
         this.samples = new Float32Array();
         this.startTime = 0;
-        this.waveformData = new Float32Array(256);
-        this.smoothedData = new Float32Array(256);
+        this.clearWaveform();
+    }
+
+    private releaseSource(source: AudioBufferSourceNode): void {
+        try {
+            source.stop(this.audioContext.currentTime);
+            source.disconnect();
+        } catch {
+            // stop() throws for a source that never started
+        }
+    }
+
+    private disconnectGain(): void {
+        try {
+            this.gainNode.disconnect();
+        } catch {
+            // the teardown goes on
+        }
+    }
+
+    private clearWaveform(): void {
+        this.waveformData = new Float32Array(WAVEFORM_POINTS);
+        this.smoothedData = new Float32Array(WAVEFORM_POINTS);
     }
 
     flush(): void {
-        this.activeSources.forEach(source => {
-            try {
-                source.stop(this.audioCtx.currentTime);
-            } catch {
-            }
-        });
-        this.activeSources.clear();
-
+        this.stopQueued();
         this.samples = new Float32Array();
-        this.startTime = this.audioCtx.currentTime;
-        this.waveformData = new Float32Array(256);
-        this.smoothedData = new Float32Array(256);
+        this.startTime = this.audioContext.currentTime;
+        this.clearWaveform();
+    }
+
+    setVolume(volume: number): void {
+        this.gainNode.gain.value = volume / MAXIMUM_VOLUME;
+    }
+
+    isDestroyed(): boolean {
+        return this.destroyed;
+    }
+
+    getVisualizerData(): VisualizerData {
+        return {smoothedData: this.smoothedData, hue: this.hue};
     }
 }
 
+const padTimeField = (value: number): string => {
+    const text: string = value.toString();
+    return text.padStart(TIME_FIELD_LENGTH, TIME_FIELD_PADDING);
+};
+
 const formatDuration = (seconds?: number): string => {
-    if (!seconds || seconds === 0) return '--:--';
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
+    if (!seconds) {
+        return "--:--";
+    }
+
+    const hours: number = Math.floor(seconds / SECONDS_PER_HOUR);
+    const minutes: number = Math.floor((seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE);
+    const remainingSeconds: number = Math.floor(seconds % SECONDS_PER_MINUTE);
+    const paddedMinutes: string = padTimeField(minutes);
+    const paddedSeconds: string = padTimeField(remainingSeconds);
     if (hours > 0) {
-        return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        return `${hours}:${paddedMinutes}:${paddedSeconds}`;
     }
-    return `${minutes}:${secs.toString().padStart(2, '0')}`;
+
+    return `${minutes}:${paddedSeconds}`;
 };
 
-const formatNumber = (num?: number): string => {
-    if (!num || num === 0) return '0';
-    if (num >= 1000000) {
-        return (num / 1000000).toFixed(1) + 'M';
-    }
-    if (num >= 1000) {
-        return (num / 1000).toFixed(1) + 'K';
-    }
-    return num.toString();
+const isTitleLoaded = (title?: string): boolean => {
+    return Boolean(title) && title !== WAITING_TITLE;
 };
 
-const formatDate = (dateString?: string | null): string => {
-    if (!dateString) return 'Unknown date';
+const formatNumber = (value?: number): string => {
+    if (!value) {
+        return "0";
+    }
+
+    if (value >= MILLION) {
+        const millions: string = (value / MILLION).toFixed(COUNT_FRACTION_DIGITS);
+        return `${millions}${MILLIONS_SUFFIX}`;
+    }
+
+    if (value >= THOUSAND) {
+        const thousands: string = (value / THOUSAND).toFixed(COUNT_FRACTION_DIGITS);
+        return `${thousands}${THOUSANDS_SUFFIX}`;
+    }
+
+    return value.toString();
+};
+
+const formatDate = (dateString?: string): string => {
+    if (!dateString) {
+        return UNKNOWN_DATE;
+    }
+
     try {
-        const date = new Date(dateString.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'));
-        return date.toLocaleDateString('en-US', {year: 'numeric', month: 'short', day: 'numeric'});
+        const isoDate: string = dateString.replace(UPLOAD_DATE_PATTERN, ISO_DATE_REPLACEMENT);
+        const date: Date = new Date(isoDate);
+        return date.toLocaleDateString(DATE_LOCALE, DATE_FORMAT);
     } catch {
-        return 'Unknown date';
+        return UNKNOWN_DATE;
     }
 };
 
-export default function AudioStreamPlayer() {
-    const [statusText, setStatusText] = useState('Disconnected');
-    const [statusConnected, setStatusConnected] = useState(false);
+const isText = (value: unknown): value is string => {
+    return typeof value === "string" && value !== "";
+};
+
+const isCount = (value: unknown): value is number => {
+    return typeof value === "number" && value > 0;
+};
+
+const toMediaInformation = (data: unknown): MediaInformation => {
+    const received: Record<string, unknown> = typeof data === "object" && data !== null ? data as Record<string, unknown> : {};
+    const artists: unknown[] = [received.uploader, received.channel, received.uploader_id];
+    return {
+        title: isText(received.title) ? received.title : UNKNOWN_TITLE,
+        uploader: artists.find(isText) ?? UNKNOWN_ARTIST,
+        description: isText(received.description) ? received.description : NO_DESCRIPTION,
+        thumbnail: isText(received.thumbnail) ? received.thumbnail : undefined,
+        duration: isCount(received.duration) ? received.duration : 0,
+        view_count: isCount(received.view_count) ? received.view_count : 0,
+        like_count: isCount(received.like_count) ? received.like_count : 0,
+        upload_date: isText(received.upload_date) ? received.upload_date : undefined
+    };
+};
+
+const readMediaInformation = (response: Response): Promise<MediaInformation> => {
+    if (!response.ok) {
+        return Promise.resolve(UNKNOWN_MEDIA_INFORMATION);
+    }
+
+    return response.json().then(toMediaInformation);
+};
+
+const reportMediaInformationFailure = (error: unknown): MediaInformation => {
+    console.error("Could not fetch the media information.", error);
+    return UNKNOWN_MEDIA_INFORMATION;
+};
+
+const loadMediaInformation = (): Promise<MediaInformation> => {
+    return fetch(MEDIA_PATH)
+        .then(readMediaInformation)
+        .catch(reportMediaInformationFailure);
+};
+
+const isSameMediaInformation = (first: MediaInformation, second: MediaInformation): boolean => {
+    return first.title === second.title
+        && first.uploader === second.uploader
+        && first.description === second.description
+        && first.thumbnail === second.thumbnail
+        && first.duration === second.duration
+        && first.view_count === second.view_count
+        && first.like_count === second.like_count
+        && first.upload_date === second.upload_date;
+};
+
+const reportCloseFailure = (error: unknown): void => {
+    console.error("Could not close the audio context.", error);
+};
+
+const toHslColor = (hue: number): string => {
+    return `hsl(${hue}, ${COLOR_SATURATION}, ${COLOR_LIGHTNESS})`;
+};
+
+const createGradient = (context: CanvasRenderingContext2D, width: number, hue: number): CanvasGradient => {
+    const gradient: CanvasGradient = context.createLinearGradient(0, 0, width, 0);
+    gradient.addColorStop(START_COLOR_STOP, toHslColor(hue));
+    gradient.addColorStop(MIDDLE_COLOR_STOP, toHslColor(hue + MIDDLE_HUE_OFFSET_DEGREES));
+    gradient.addColorStop(END_COLOR_STOP, toHslColor(hue + END_HUE_OFFSET_DEGREES));
+    return gradient;
+};
+
+const traceWaveform = (context: CanvasRenderingContext2D, smoothedData: Float32Array, width: number, height: number): void => {
+    const centerY: number = height * VERTICAL_CENTER;
+    const maximumAmplitude: number = height * AMPLITUDE_HEIGHT_FRACTION;
+    const xStep: number = width / WAVEFORM_POINTS;
+    context.beginPath();
+    context.moveTo(0, centerY);
+    for (let i: number = 0; i < WAVEFORM_POINTS; i += WAVEFORM_STEP) {
+        const x: number = i * xStep;
+        const amplitude: number = smoothedData[i] * maximumAmplitude;
+        context.lineTo(x, centerY - amplitude);
+    }
+
+    for (let i: number = WAVEFORM_POINTS - 1; i >= 0; i -= WAVEFORM_STEP) {
+        const x: number = i * xStep;
+        const amplitude: number = smoothedData[i] * maximumAmplitude;
+        context.lineTo(x, centerY + amplitude);
+    }
+
+    context.closePath();
+};
+
+const drawWaveform = (
+    canvas: HTMLCanvasElement,
+    context: CanvasRenderingContext2D,
+    gradient: CanvasGradient,
+    data: VisualizerData
+): void => {
+    context.fillStyle = BACKGROUND_COLOR;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.shadowBlur = 0;
+    context.strokeStyle = gradient;
+    context.lineWidth = LINE_WIDTH;
+    traceWaveform(context, data.smoothedData, canvas.width, canvas.height);
+    context.fillStyle = `hsla(${data.hue}, ${COLOR_SATURATION}, ${COLOR_LIGHTNESS}, ${FILL_OPACITY})`;
+    context.fill();
+    context.stroke();
+};
+
+/**
+ * Plays the server's live audio stream with the media's information, a volume control and a waveform visualizer.
+ *
+ * @returns the player page
+ */
+const AudioStreamPlayer = (): React.JSX.Element => {
+    const [statusText, setStatusText] = useState<string>(DISCONNECTED_STATUS);
+    const [statusConnected, setStatusConnected] = useState<boolean>(false);
     const updateStatus = useCallback(
-        (text: string, connected = false) => {
+        (text: string, connected: boolean): void => {
             setStatusText(text);
             setStatusConnected(connected);
         },
         []
     );
-    const [isConnected, setIsConnected] = useState(false);
-    const [isLoading, setIsLoading] = useState(false);
-    const [volume, setVolume] = useState(100);
-    const [mediaInfo, setMediaInfo] = useState<MediaInfo>({
-        title: 'Waiting for stream...',
-        uploader: 'Unknown Artist',
-        description: 'Connect to start streaming',
+    const [isConnected, setIsConnected] = useState<boolean>(false);
+    const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [volume, setVolume] = useState<number>(MAXIMUM_VOLUME);
+    const volumeRef: React.RefObject<number> = useRef(MAXIMUM_VOLUME);
+    const streamingRef: React.RefObject<boolean> = useRef(false);
+    const connectRef: React.RefObject<() => void> = useRef(() => {});
+    const [mediaInformation, setMediaInformation] = useState<MediaInformation>({
+        title: WAITING_TITLE,
+        uploader: UNKNOWN_ARTIST,
+        description: CONNECT_PROMPT,
         duration: 0,
         view_count: 0,
         like_count: 0,
-        upload_date: null
+        upload_date: undefined
     });
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const animationIdRef = useRef<number | null>(null);
-    const audioContextRef = useRef<AudioContext | null>(null);
-    const wsRef = useRef<WebSocket | null>(null);
-    const pcmProcessorRef = useRef<PCMProcessor | null>(null);
-    const metadataIntervalRef = useRef<NodeJS.Timeout | null>(null);
-    const heartbeatIntervalRef = useRef<NodeJS.Timeout | null>(null);
-    const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const reconnectAttemptsRef = useRef(0);
-    const shouldReconnectRef = useRef(false);
-    const titleRef = useRef<HTMLHeadingElement>(null);
-    const titleWrapperRef = useRef<HTMLDivElement>(null);
-    const placeholderRef = useRef<HTMLDivElement>(null);
-    const [isImageError, setIsImageError] = useState(false);
+    const canvasRef: React.RefObject<HTMLCanvasElement | null> = useRef(null);
+    const animationIdRef: React.RefObject<number | undefined> = useRef(undefined);
+    const audioContextRef: React.RefObject<AudioContext | undefined> = useRef(undefined);
+    const socketRef: React.RefObject<WebSocket | undefined> = useRef(undefined);
+    const pcmProcessorRef: React.RefObject<PcmProcessor | undefined> = useRef(undefined);
+    const metadataIntervalRef: React.RefObject<NodeJS.Timeout | undefined> = useRef(undefined);
+    const heartbeatIntervalRef: React.RefObject<NodeJS.Timeout | undefined> = useRef(undefined);
+    const reconnectTimeoutRef: React.RefObject<NodeJS.Timeout | undefined> = useRef(undefined);
+    const connectTimeoutRef: React.RefObject<NodeJS.Timeout | undefined> = useRef(undefined);
+    const reconnectAttemptsRef: React.RefObject<number> = useRef(0);
+    const shouldReconnectRef: React.RefObject<boolean> = useRef(false);
+    const titleRef: React.RefObject<HTMLHeadingElement | null> = useRef(null);
+    const titleWrapperRef: React.RefObject<HTMLDivElement | null> = useRef(null);
+    const placeholderRef: React.RefObject<HTMLDivElement | null> = useRef(null);
+    const [failedThumbnail, setFailedThumbnail] = useState<string | undefined>(undefined);
+    const mediaInformationRequestRef: React.RefObject<Promise<MediaInformation> | undefined> = useRef(undefined);
 
-    const maxReconnectAttempts = 5;
-
-    const fetchMediaInfo = useCallback(async () => {
-        try {
-            const response = await fetch('/media');
-            if (!response.ok) {
-                setMediaInfo({
-                    title: 'Unknown Title',
-                    uploader: 'Unknown Artist',
-                    description: 'No description available',
-                    thumbnail: undefined,
-                    duration: 0,
-                    view_count: 0,
-                    like_count: 0,
-                    upload_date: null
-                });
-                return;
-            }
-            const data = await response.json();
-            setMediaInfo({
-                title: data?.title || 'Unknown Title',
-                uploader: data?.uploader || data?.channel || data?.uploader_id || 'Unknown Artist',
-                description: data?.description || 'No description available',
-                thumbnail: data?.thumbnail,
-                duration: data?.duration || 0,
-                view_count: data?.view_count || 0,
-                like_count: data?.like_count || 0,
-                upload_date: data?.upload_date || null
-            });
-        } catch (error) {
-            console.error('Error fetching media info:', error);
-            setMediaInfo({
-                title: 'Unknown Title',
-                uploader: 'Unknown Artist',
-                description: 'No description available',
-                thumbnail: undefined,
-                duration: 0,
-                view_count: 0,
-                like_count: 0,
-                upload_date: null
-            });
-        }
+    const forgetMediaInformationRequest = useCallback((): void => {
+        mediaInformationRequestRef.current = undefined;
     }, []);
 
-    const startMetadataRefresh = useCallback(() => {
+    const requestMediaInformation = useCallback((): Promise<MediaInformation> => {
+        if (!mediaInformationRequestRef.current) {
+            mediaInformationRequestRef.current = loadMediaInformation().finally(forgetMediaInformationRequest);
+        }
+
+        return mediaInformationRequestRef.current;
+    }, [forgetMediaInformationRequest]);
+
+    const showMediaInformation = useCallback((information: MediaInformation): void => {
+        setMediaInformation((previous: MediaInformation) => isSameMediaInformation(previous, information) ? previous : information);
+    }, []);
+
+    const fetchMediaInformation = useCallback((): void => {
+        requestMediaInformation().then(showMediaInformation);
+    }, [requestMediaInformation, showMediaInformation]);
+
+    const startMetadataRefresh = useCallback((): void => {
         if (metadataIntervalRef.current) {
             clearInterval(metadataIntervalRef.current);
         }
-        fetchMediaInfo().then(() => {});
-        metadataIntervalRef.current = setInterval(fetchMediaInfo, 5000);
-    }, [fetchMediaInfo]);
 
-    const stopMetadataRefresh = useCallback(() => {
+        fetchMediaInformation();
+        metadataIntervalRef.current = setInterval(fetchMediaInformation, METADATA_REFRESH_MILLISECONDS);
+    }, [fetchMediaInformation]);
+
+    const stopMetadataRefresh = useCallback((): void => {
         if (metadataIntervalRef.current) {
             clearInterval(metadataIntervalRef.current);
-            metadataIntervalRef.current = null;
+            metadataIntervalRef.current = undefined;
         }
     }, []);
 
-    const animateVisualizer = useCallback(() => {
-        const canvas = canvasRef.current;
-        const ctx = canvas?.getContext('2d');
-        if (!canvas || !ctx || !pcmProcessorRef.current) return;
+    const cancelAnimation = useCallback((): void => {
+        if (animationIdRef.current !== undefined) {
+            cancelAnimationFrame(animationIdRef.current);
+            animationIdRef.current = undefined;
+        }
+    }, []);
 
-        const width = canvas.width;
-        const height = canvas.height;
-        const centerY = height / 2;
-        const maxAmplitude = height * 0.4;
-        const dataLength = 256;
-        const xStep = width / dataLength;
+    const animateVisualizer = useCallback((): void => {
+        const canvas: HTMLCanvasElement | null = canvasRef.current;
+        const context: CanvasRenderingContext2D | null | undefined = canvas?.getContext(CANVAS_CONTEXT_TYPE);
+        const processor: PcmProcessor | undefined = pcmProcessorRef.current;
+        if (!canvas || !context || !processor) {
+            return;
+        }
 
-        let gradient: CanvasGradient | null = null;
-        let lastHue = -1;
+        cancelAnimation();
 
-        const draw = () => {
-
-            if (!canvasRef.current || !pcmProcessorRef.current || pcmProcessorRef.current.isDestroyed) {
-                animationIdRef.current = null;
+        let gradient: CanvasGradient | undefined;
+        let lastHue: number = -1;
+        let lastWidth: number = -1;
+        const draw = (): void => {
+            // a dispatched frame can outlive its cancellation
+            if (pcmProcessorRef.current !== processor) {
                 return;
             }
 
-            const {smoothedData, hue} = pcmProcessorRef.current.getVisualizerData();
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, width, height);
-
-            if (!gradient || Math.abs(hue - lastHue) > 5) {
-                gradient = ctx.createLinearGradient(0, 0, width, 0);
-                gradient.addColorStop(0, `hsl(${hue}, 100%, 50%)`);
-                gradient.addColorStop(0.5, `hsl(${hue + 60}, 100%, 50%)`);
-                gradient.addColorStop(1, `hsl(${hue + 120}, 100%, 50%)`);
-                lastHue = hue;
+            if (!canvasRef.current || processor.isDestroyed()) {
+                animationIdRef.current = undefined;
+                return;
             }
 
-            ctx.shadowBlur = 0;
-            ctx.strokeStyle = gradient;
-            ctx.lineWidth = 2;
+            processor.advanceHue();
 
-            ctx.beginPath();
-
-            const step = 4;
-            ctx.moveTo(0, centerY);
-            for (let i = 0; i < dataLength; i += step) {
-                const x = i * xStep;
-                const amplitude = smoothedData[i] * maxAmplitude;
-                ctx.lineTo(x, centerY - amplitude);
+            const data: VisualizerData = processor.getVisualizerData();
+            if (!gradient || Math.abs(data.hue - lastHue) > HUE_REDRAW_DEGREES || canvas.width !== lastWidth) {
+                gradient = createGradient(context, canvas.width, data.hue);
+                lastHue = data.hue;
+                lastWidth = canvas.width;
             }
 
-            for (let i = dataLength - 1; i >= 0; i -= step) {
-                const x = i * xStep;
-                const amplitude = smoothedData[i] * maxAmplitude;
-                ctx.lineTo(x, centerY + amplitude);
-            }
-
-            ctx.closePath();
-            ctx.fillStyle = `hsla(${hue}, 100%, 50%, 0.2)`;
-            ctx.fill();
-            ctx.stroke();
-
-            if (canvasRef.current && pcmProcessorRef.current) {
-                animationIdRef.current = requestAnimationFrame(draw);
-            }
+            drawWaveform(canvas, context, gradient, data);
+            animationIdRef.current = requestAnimationFrame(draw);
         };
 
         animationIdRef.current = requestAnimationFrame(draw);
-    }, []);
+    }, [cancelAnimation]);
 
-    const startHeartbeat = useCallback(() => {
-        if (heartbeatIntervalRef.current) {
-            clearInterval(heartbeatIntervalRef.current);
+    const sendHeartbeat = useCallback((): void => {
+        if (socketRef.current?.readyState !== WebSocket.OPEN) {
+            return;
         }
-        heartbeatIntervalRef.current = setInterval(() => {
-            if (wsRef.current?.readyState === WebSocket.OPEN) {
-                try {
-                    wsRef.current.send(new ArrayBuffer(0));
-                } catch (e) {
-                    console.error('Heartbeat failed:', e);
-                }
-            }
-        }, 30000);
-    }, []);
 
-    const stopHeartbeat = useCallback(() => {
-        if (heartbeatIntervalRef.current) {
-            clearInterval(heartbeatIntervalRef.current);
-            heartbeatIntervalRef.current = null;
+        try {
+            socketRef.current.send(new ArrayBuffer(0));
+        } catch (exception: unknown) {
+            console.error("Could not send the heartbeat.", exception);
         }
     }, []);
 
-    const attemptReconnect = useCallback(() => {
-        if (reconnectTimeoutRef.current) return;
+    const startHeartbeat = useCallback((): void => {
+        if (heartbeatIntervalRef.current) {
+            clearInterval(heartbeatIntervalRef.current);
+        }
+
+        heartbeatIntervalRef.current = setInterval(sendHeartbeat, HEARTBEAT_MILLISECONDS);
+    }, [sendHeartbeat]);
+
+    const stopHeartbeat = useCallback((): void => {
+        if (heartbeatIntervalRef.current) {
+            clearInterval(heartbeatIntervalRef.current);
+            heartbeatIntervalRef.current = undefined;
+        }
+    }, []);
+
+    const reconnect = useCallback((): void => {
+        reconnectTimeoutRef.current = undefined;
+
+        if (shouldReconnectRef.current && audioContextRef.current?.state === "running") {
+            connectRef.current();
+        }
+    }, []);
+
+    const scheduleReconnectOrGiveUp = useCallback((): void => {
+        if (reconnectTimeoutRef.current) {
+            return;
+        }
 
         reconnectAttemptsRef.current++;
 
-        if (reconnectAttemptsRef.current > maxReconnectAttempts) {
-            updateStatus('Maximum reconnection attempts reached');
+        if (reconnectAttemptsRef.current > MAXIMUM_RECONNECT_ATTEMPTS) {
+            const connected: boolean = false;
+            updateStatus("Maximum reconnection attempts reached", connected);
             shouldReconnectRef.current = false;
             setIsConnected(false);
             return;
         }
 
-        const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current - 1), 30000);
+        const backoff: number = Math.pow(RECONNECT_BACKOFF_FACTOR, reconnectAttemptsRef.current - 1);
+        const delay: number = Math.min(RECONNECT_BASE_DELAY_MILLISECONDS * backoff, MAXIMUM_RECONNECT_DELAY_MILLISECONDS);
+        reconnectTimeoutRef.current = setTimeout(reconnect, delay);
+    }, [reconnect, updateStatus]);
 
-        reconnectTimeoutRef.current = setTimeout(() => {
-            reconnectTimeoutRef.current = null;
-            if (shouldReconnectRef.current && audioContextRef.current?.state === 'running') {
-                connectWebSocket();
-            }
-        }, delay);
-    }, []);
-
-    const connectWebSocket = useCallback(() => {
-        if (pcmProcessorRef.current) {
-            pcmProcessorRef.current.destroy();
-            pcmProcessorRef.current = null;
-        }
-
-        startMetadataRefresh();
-
-        setTimeout(() => {
-            try {
-                setIsLoading(true);
-                updateStatus('Connecting...');
-
-                pcmProcessorRef.current = new PCMProcessor({
-                    encoding: '16bitInt',
-                    channels: 2,
-                    sampleRate: 48000,
-                    flushingTime: 2000,
-                    audioCtx: audioContextRef.current!
-                });
-
-                pcmProcessorRef.current.gainNode.gain.value = volume / 100;
-
-                const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-                const endpoint = `${scheme}://${window.location.host}/audio`;
-
-                wsRef.current = new WebSocket(endpoint);
-                wsRef.current.binaryType = 'arraybuffer';
-
-                wsRef.current.onopen = () => {
-                    updateStatus('Connected', true);
-                    setIsConnected(true);
-                    shouldReconnectRef.current = true;
-                    setIsLoading(false);
-                    startHeartbeat();
-
-                    if (placeholderRef.current) {
-                        placeholderRef.current.style.display = 'none';
-                    }
-                    if (canvasRef.current) {
-                        canvasRef.current.style.display = 'block';
-                    }
-
-                    reconnectAttemptsRef.current = 0;
-                    animateVisualizer();
-
-                    if (reconnectTimeoutRef.current) {
-                        clearTimeout(reconnectTimeoutRef.current);
-                        reconnectTimeoutRef.current = null;
-                    }
-                };
-
-                wsRef.current.onmessage = (e) => {
-                    try {
-                        if (e.data.byteLength > 0 && pcmProcessorRef.current && !pcmProcessorRef.current.isDestroyed) {
-                            if (statusText !== 'Streaming audio') {
-                                updateStatus('Streaming audio', true);
-                            }
-                            pcmProcessorRef.current.feed(e.data);
-                        }
-                    } catch (error) {
-                        console.error('Error processing audio data:', error);
-                        if (pcmProcessorRef.current) {
-                            pcmProcessorRef.current.flush();
-                        }
-                    }
-                };
-
-                wsRef.current.onerror = (e) => {
-                    console.error('WebSocket error:', e);
-                    setIsLoading(false);
-                    if (shouldReconnectRef.current) {
-                        updateStatus('Connection error - reconnecting...');
-                        attemptReconnect();
-                    } else {
-                        updateStatus('Connection error');
-                        stopStream();
-                    }
-                };
-
-                wsRef.current.onclose = () => {
-                    stopHeartbeat();
-                    setIsLoading(false);
-                    if (shouldReconnectRef.current) {
-                        updateStatus('Disconnected - reconnecting...');
-                        attemptReconnect();
-                    } else {
-                        updateStatus('Disconnected');
-                        stopStream();
-                    }
-                };
-            } catch (error) {
-                console.error('Error starting stream:', error);
-                updateStatus(`Error: ${(error as Error).message}`);
-                setIsLoading(false);
-                if (shouldReconnectRef.current) {
-                    attemptReconnect();
-                }
-            }
-        }, 100);
-    }, [volume, startMetadataRefresh, startHeartbeat, stopHeartbeat, animateVisualizer, attemptReconnect, updateStatus, statusText]);
-
-    const stopStream = useCallback(() => {
-        shouldReconnectRef.current = false;
-
+    const cancelReconnect = useCallback((): void => {
         if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current);
-            reconnectTimeoutRef.current = null;
+            reconnectTimeoutRef.current = undefined;
         }
+    }, []);
 
-        if (wsRef.current) {
-            wsRef.current.close();
-            wsRef.current = null;
+    const cancelConnect = useCallback((): void => {
+        if (connectTimeoutRef.current) {
+            clearTimeout(connectTimeoutRef.current);
+            connectTimeoutRef.current = undefined;
         }
+    }, []);
 
+    const closeSocket = useCallback((): void => {
+        if (socketRef.current) {
+            socketRef.current.close();
+            socketRef.current = undefined;
+        }
+    }, []);
+
+    const destroyProcessor = useCallback((): void => {
         if (pcmProcessorRef.current) {
             pcmProcessorRef.current.destroy();
-            pcmProcessorRef.current = null;
+            pcmProcessorRef.current = undefined;
+        }
+    }, []);
+
+    const clearVisualizer = useCallback((): void => {
+        const canvas: HTMLCanvasElement | null = canvasRef.current;
+        const context: CanvasRenderingContext2D | null | undefined = canvas?.getContext(CANVAS_CONTEXT_TYPE);
+        if (canvas && context) {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+        }
+    }, []);
+
+    const hideVisualizer = useCallback((): void => {
+        if (placeholderRef.current) {
+            placeholderRef.current.style.display = VISIBLE_DISPLAY;
         }
 
-        if (animationIdRef.current) {
-            cancelAnimationFrame(animationIdRef.current);
-            animationIdRef.current = null;
+        if (canvasRef.current) {
+            canvasRef.current.style.display = HIDDEN_DISPLAY;
         }
+    }, []);
 
+    const stopStream = useCallback((): void => {
+        shouldReconnectRef.current = false;
+        streamingRef.current = false;
+        cancelReconnect();
+        cancelConnect();
+        closeSocket();
+        destroyProcessor();
+        cancelAnimation();
         stopMetadataRefresh();
         stopHeartbeat();
 
         setIsConnected(false);
-        updateStatus('Disconnected');
+        setIsLoading(false);
+        const connected: boolean = false;
+        updateStatus(DISCONNECTED_STATUS, connected);
+        clearVisualizer();
+        hideVisualizer();
+    }, [
+        cancelAnimation, cancelConnect, cancelReconnect, clearVisualizer, closeSocket, destroyProcessor, hideVisualizer,
+        stopHeartbeat, stopMetadataRefresh, updateStatus
+    ]);
 
-        const canvas = canvasRef.current;
-        if (canvas) {
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-            }
-        }
-
+    const showVisualizer = useCallback((): void => {
         if (placeholderRef.current) {
-            placeholderRef.current.style.display = 'block';
+            placeholderRef.current.style.display = HIDDEN_DISPLAY;
         }
+
         if (canvasRef.current) {
-            canvasRef.current.style.display = 'none';
+            canvasRef.current.style.display = VISIBLE_DISPLAY;
         }
-    }, [stopMetadataRefresh, stopHeartbeat, updateStatus]);
+    }, []);
 
-    const handleStart = useCallback(() => {
+    const startConnectedStream = useCallback((socket: WebSocket): void => {
+        if (socketRef.current !== socket) {
+            return;
+        }
+
+        const connected: boolean = true;
+        updateStatus("Connected", connected);
+        streamingRef.current = false;
+        setIsConnected(true);
         shouldReconnectRef.current = true;
+        setIsLoading(false);
+        startHeartbeat();
+        showVisualizer();
         reconnectAttemptsRef.current = 0;
+        animateVisualizer();
+        cancelReconnect();
+    }, [animateVisualizer, cancelReconnect, showVisualizer, startHeartbeat, updateStatus]);
 
-        if (pcmProcessorRef.current) {
-            pcmProcessorRef.current.destroy();
-            pcmProcessorRef.current = null;
+    const feedProcessor = useCallback((data: ArrayBuffer): void => {
+        const processor: PcmProcessor | undefined = pcmProcessorRef.current;
+        const hasSound: boolean = data.byteLength > 0;
+        if (!hasSound || !processor || processor.isDestroyed()) {
+            return;
         }
 
-        if (audioContextRef.current) {
-            try {
-                audioContextRef.current.close().then(() => {});
-            } catch {
-            }
-            audioContextRef.current = null;
+        if (!streamingRef.current) {
+            streamingRef.current = true;
+            const connected: boolean = true;
+            updateStatus("Streaming audio", connected);
         }
 
-        if ('webkitAudioContext' in window) {
-            audioContextRef.current = new (window as typeof window & {
-                webkitAudioContext: typeof AudioContext
-            }).webkitAudioContext();
-        } else {
-            audioContextRef.current = new AudioContext();
-        }
-        updateStatus(`Audio permission: ${audioContextRef.current.state}`);
+        processor.feed(data);
+    }, [updateStatus]);
 
-        if (audioContextRef.current.state === 'running') {
-            connectWebSocket();
-        } else {
-            audioContextRef.current.resume().then(() => {
-                updateStatus('Audio permission granted!');
-                if (audioContextRef.current!.state === 'running') {
-                    connectWebSocket();
-                }
-            }).catch(err => {
-                updateStatus(`Failed to get audio permission: ${err}`);
+    const playReceivedSound = useCallback((socket: WebSocket, event: MessageEvent): void => {
+        if (socketRef.current !== socket) {
+            return;
+        }
+
+        try {
+            feedProcessor(event.data);
+        } catch (exception: unknown) {
+            console.error("Could not play the received sound.", exception);
+            pcmProcessorRef.current?.flush();
+        }
+    }, [feedProcessor]);
+
+    const reconnectOrStopAfterError = useCallback((socket: WebSocket, event: Event): void => {
+        if (socketRef.current !== socket) {
+            return;
+        }
+
+        console.error("The audio connection failed.", event);
+        setIsLoading(false);
+
+        const connected: boolean = false;
+        if (shouldReconnectRef.current) {
+            updateStatus("Connection error - reconnecting...", connected);
+            scheduleReconnectOrGiveUp();
+            return;
+        }
+
+        updateStatus("Connection error", connected);
+        stopStream();
+    }, [scheduleReconnectOrGiveUp, stopStream, updateStatus]);
+
+    const reconnectOrStopAfterClose = useCallback((socket: WebSocket): void => {
+        if (socketRef.current !== socket) {
+            return;
+        }
+
+        streamingRef.current = false;
+        stopHeartbeat();
+        setIsLoading(false);
+
+        const connected: boolean = false;
+        if (shouldReconnectRef.current) {
+            updateStatus("Disconnected - reconnecting...", connected);
+            scheduleReconnectOrGiveUp();
+            return;
+        }
+
+        updateStatus(DISCONNECTED_STATUS, connected);
+        stopStream();
+    }, [scheduleReconnectOrGiveUp, stopHeartbeat, stopStream, updateStatus]);
+
+    const openSocket = useCallback((): void => {
+        const scheme: string = window.location.protocol === SECURE_PROTOCOL ? SECURE_SOCKET_SCHEME : SOCKET_SCHEME;
+        const endpoint: string = `${scheme}://${window.location.host}${AUDIO_PATH}`;
+        const socket: WebSocket = new WebSocket(endpoint);
+        socket.binaryType = "arraybuffer";
+        socketRef.current = socket;
+        // each handler ignores a replaced socket, whose late close would reconnect next to the new stream
+        socket.onopen = (): void => startConnectedStream(socket);
+        socket.onmessage = (event: MessageEvent): void => playReceivedSound(socket, event);
+        socket.onerror = (event: Event): void => reconnectOrStopAfterError(socket, event);
+        socket.onclose = (): void => reconnectOrStopAfterClose(socket);
+    }, [playReceivedSound, reconnectOrStopAfterClose, reconnectOrStopAfterError, startConnectedStream]);
+
+    const openStream = useCallback((): void => {
+        connectTimeoutRef.current = undefined;
+        try {
+            setIsLoading(true);
+            const connected: boolean = false;
+            updateStatus("Connecting...", connected);
+            pcmProcessorRef.current = new PcmProcessor({
+                encoding: STREAM_ENCODING,
+                channels: STREAM_CHANNELS,
+                sampleRate: STREAM_SAMPLE_RATE,
+                flushingTime: FLUSHING_TIME_MILLISECONDS,
+                audioContext: audioContextRef.current!
             });
+            pcmProcessorRef.current.setVolume(volumeRef.current);
+            openSocket();
+        } catch (exception: unknown) {
+            console.error("Could not start the stream.", exception);
+            const connected: boolean = false;
+            updateStatus(`Error: ${(exception as Error).message}`, connected);
+            setIsLoading(false);
+
+            if (shouldReconnectRef.current) {
+                scheduleReconnectOrGiveUp();
+            }
         }
+    }, [openSocket, scheduleReconnectOrGiveUp, updateStatus]);
+
+    const connectWebSocket = useCallback((): void => {
+        cancelAnimation();
+        destroyProcessor();
+        cancelConnect();
+        startMetadataRefresh();
+        connectTimeoutRef.current = setTimeout(openStream, CONNECT_DELAY_MILLISECONDS);
+    }, [cancelAnimation, cancelConnect, destroyProcessor, openStream, startMetadataRefresh]);
+
+    useEffect(() => {
+        connectRef.current = connectWebSocket;
+    }, [connectWebSocket]);
+
+    const connectAfterResume = useCallback((): void => {
+        const connected: boolean = false;
+        updateStatus("Audio permission granted!", connected);
+
+        if (audioContextRef.current?.state === "running") {
+            connectWebSocket();
+            return;
+        }
+
+        shouldReconnectRef.current = false;
+        setIsLoading(false);
     }, [connectWebSocket, updateStatus]);
 
-    const handleStop = useCallback(() => {
+    const reportPermissionFailure = useCallback((error: unknown): void => {
+        shouldReconnectRef.current = false;
+        setIsLoading(false);
+        const connected: boolean = false;
+        updateStatus(`Failed to get audio permission: ${error}`, connected);
+    }, [updateStatus]);
+
+    const startPlayback = useCallback((): void => {
+        if (shouldReconnectRef.current) {
+            return;
+        }
+
+        shouldReconnectRef.current = true;
+        reconnectAttemptsRef.current = 0;
+        setIsLoading(true);
+        destroyProcessor();
+
+        if (audioContextRef.current) {
+            audioContextRef.current.close().catch(reportCloseFailure);
+            audioContextRef.current = undefined;
+        }
+
+        const audioContext: AudioContext = createAudioContext();
+        audioContextRef.current = audioContext;
+        const connected: boolean = false;
+        updateStatus(`Audio permission: ${audioContext.state}`, connected);
+
+        if (audioContext.state === "running") {
+            connectWebSocket();
+            return;
+        }
+
+        audioContext.resume()
+            .then(connectAfterResume)
+            .catch(reportPermissionFailure);
+    }, [connectAfterResume, connectWebSocket, destroyProcessor, reportPermissionFailure, updateStatus]);
+
+    const stopPlayback = useCallback((): void => {
         shouldReconnectRef.current = false;
         stopStream();
     }, [stopStream]);
 
-    const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-        const newVolume = parseInt(e.target.value);
+    const changeVolume = useCallback((event: React.ChangeEvent<HTMLInputElement>): void => {
+        const newVolume: number = parseInt(event.target.value, DECIMAL_RADIX);
+        volumeRef.current = newVolume;
         setVolume(newVolume);
-        if (pcmProcessorRef.current?.gainNode) {
-            pcmProcessorRef.current.gainNode.gain.value = newVolume / 100;
-        }
+
+        pcmProcessorRef.current?.setVolume(newVolume);
     }, []);
 
-    const checkTitleScrolling = useCallback(() => {
-        const title = titleRef.current;
-        const wrapper = titleWrapperRef.current;
-
-        if (!title || !wrapper) return;
-
-        const titleWidth = title.scrollWidth;
-        const wrapperWidth = wrapper.clientWidth;
-
-        if (titleWidth > wrapperWidth && wrapperWidth > 0) {
-            title.classList.add(styles.scrolling);
-        } else {
-            title.classList.remove(styles.scrolling);
+    const updateTitleScrolling = useCallback((): void => {
+        const title: HTMLHeadingElement | null = titleRef.current;
+        const wrapper: HTMLDivElement | null = titleWrapperRef.current;
+        if (!title || !wrapper) {
+            return;
         }
+
+        const titleWidth: number = title.scrollWidth;
+        const wrapperWidth: number = wrapper.clientWidth;
+        const overflowing: boolean = titleWidth > wrapperWidth && wrapperWidth > 0;
+        title.classList.toggle(styles.scrolling, overflowing);
     }, []);
+
+    const resizeCanvas = useCallback((): void => {
+        const canvas: HTMLCanvasElement | null = canvasRef.current;
+        const container: HTMLElement | null | undefined = canvas?.parentElement;
+        if (!canvas || !container) {
+            return;
+        }
+
+        const bounds: DOMRect = container.getBoundingClientRect();
+        const ratio: number = window.devicePixelRatio || DEFAULT_PIXEL_RATIO;
+        canvas.width = Math.max(MINIMUM_CANVAS_PIXELS, Math.round(bounds.width * ratio));
+        canvas.height = Math.max(MINIMUM_CANVAS_PIXELS, Math.round(bounds.height * ratio));
+    }, []);
+
+    const clearPendingTimers = useCallback((): void => {
+        stopMetadataRefresh();
+        stopHeartbeat();
+        cancelReconnect();
+        cancelConnect();
+    }, [cancelConnect, cancelReconnect, stopHeartbeat, stopMetadataRefresh]);
+
+    const releasePlayer = useCallback((): void => {
+        shouldReconnectRef.current = false;
+        cancelAnimation();
+        clearPendingTimers();
+
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+            socketRef.current.close();
+        }
+
+        pcmProcessorRef.current?.destroy();
+        audioContextRef.current?.close().catch(reportCloseFailure);
+    }, [cancelAnimation, clearPendingTimers]);
 
     useEffect(() => {
-        fetchMediaInfo().then(() => {});
-
-        const resizeCanvas = () => {
-            const canvas = canvasRef.current;
-            if (canvas && canvas.parentElement) {
-                const rect = canvas.parentElement.getBoundingClientRect();
-                canvas.width = rect.width;
-                canvas.height = rect.height;
+        let unmounted: boolean = false;
+        const showWhileMounted = (information: MediaInformation): void => {
+            if (!unmounted) {
+                setMediaInformation(information);
             }
         };
 
-        window.addEventListener('resize', resizeCanvas);
+        requestMediaInformation().then(showWhileMounted);
+
+        const resizeObserver: ResizeObserver = new ResizeObserver(resizeCanvas);
+        const canvasContainer: HTMLElement | null | undefined = canvasRef.current?.parentElement;
+        if (canvasContainer) {
+            resizeObserver.observe(canvasContainer);
+        }
+
         resizeCanvas();
 
-        return () => {
-            window.removeEventListener('resize', resizeCanvas);
-
-            shouldReconnectRef.current = false;
-
-            if (animationIdRef.current) {
-                cancelAnimationFrame(animationIdRef.current);
-                animationIdRef.current = null;
-            }
-
-            if (metadataIntervalRef.current) {
-                clearInterval(metadataIntervalRef.current);
-            }
-            if (heartbeatIntervalRef.current) {
-                clearInterval(heartbeatIntervalRef.current);
-            }
-            if (reconnectTimeoutRef.current) {
-                clearTimeout(reconnectTimeoutRef.current);
-            }
-
-            if (wsRef.current?.readyState === WebSocket.OPEN) {
-                wsRef.current.close();
-            }
-
-            if (pcmProcessorRef.current) {
-                pcmProcessorRef.current.destroy();
-            }
-
-            if (audioContextRef.current) {
-                try {
-                    audioContextRef.current.close().then(() => {});
-                } catch {
-                }
-            }
+        const release = (): void => {
+            unmounted = true;
+            resizeObserver.disconnect();
+            releasePlayer();
         };
-    }, [fetchMediaInfo]);
+        return release;
+    }, [releasePlayer, requestMediaInformation, resizeCanvas]);
 
     useEffect(() => {
-        if (mediaInfo.title && mediaInfo.title !== 'Waiting for stream...') {
-            setTimeout(checkTitleScrolling, 100);
+        if (isTitleLoaded(mediaInformation.title)) {
+            setTimeout(updateTitleScrolling, TITLE_MEASURE_DELAY_MILLISECONDS);
         }
-    }, [mediaInfo.title, checkTitleScrolling]);
+    }, [mediaInformation.title, updateTitleScrolling]);
 
-    useEffect(() => {
-        setIsImageError(false);
-    }, [mediaInfo.thumbnail]);
-
+    const loadedClassName: string = isTitleLoaded(mediaInformation.title) ? styles.loaded : "";
+    const mediaInformationClassName: string = `${styles.mediaInformation} ${loadedClassName}`;
     return (
         <div className={styles.container}>
             <div className={styles.playerContainer}>
@@ -727,15 +1173,16 @@ export default function AudioStreamPlayer() {
                 </div>
 
                 <div
-                    className={`${styles.mediaInfo} ${mediaInfo.title && mediaInfo.title !== 'Waiting for stream...' ? styles.loaded : ''}`}>
+                    className={mediaInformationClassName}>
                     <div className={styles.mediaThumbnail}>
-                        {!isImageError && mediaInfo.thumbnail ? (
-                            <img
-                                src={mediaInfo.thumbnail}
-                                alt={mediaInfo.title || 'Media thumbnail'}
-                                width={128}
-                                height={128}
-                                onError={() => setIsImageError(true)}
+                        {mediaInformation.thumbnail && mediaInformation.thumbnail !== failedThumbnail ? (
+                            <Image
+                                src={mediaInformation.thumbnail}
+                                alt={mediaInformation.title || "Media thumbnail"}
+                                width={THUMBNAIL_SIZE}
+                                height={THUMBNAIL_SIZE}
+                                unoptimized
+                                onError={() => setFailedThumbnail(mediaInformation.thumbnail)}
                                 className={styles.mediaThumbnailImage}
                             />
                         ) : (
@@ -745,32 +1192,32 @@ export default function AudioStreamPlayer() {
                     <div className={styles.mediaDetails}>
                         <div className={styles.mediaTitleWrapper} ref={titleWrapperRef}>
                             <h2 className={styles.mediaTitle} ref={titleRef}>
-                                {mediaInfo.title || 'Waiting for stream...'}
+                                {mediaInformation.title || WAITING_TITLE}
                             </h2>
                         </div>
                         <p className={styles.mediaUploader}>
-                            {mediaInfo.uploader || mediaInfo.channel || mediaInfo.uploader_id || 'Unknown Artist'}
+                            {mediaInformation.uploader || UNKNOWN_ARTIST}
                         </p>
                         <div className={styles.mediaMetadata}>
                             <div className={styles.metadataItem}>
                                 <span className={styles.metadataIcon}>🕑</span>
-                                <span>{formatDuration(mediaInfo.duration)}</span>
+                                <span>{formatDuration(mediaInformation.duration)}</span>
                             </div>
                             <div className={styles.metadataItem}>
                                 <span className={styles.metadataIcon}>👁</span>
-                                <span>{formatNumber(mediaInfo.view_count)} views</span>
+                                <span>{formatNumber(mediaInformation.view_count)} views</span>
                             </div>
                             <div className={styles.metadataItem}>
                                 <span className={styles.metadataIcon}>👍</span>
-                                <span>{formatNumber(mediaInfo.like_count)} likes</span>
+                                <span>{formatNumber(mediaInformation.like_count)} likes</span>
                             </div>
                             <div className={styles.metadataItem}>
                                 <span className={styles.metadataIcon}>📅</span>
-                                <span>{formatDate(mediaInfo.upload_date)}</span>
+                                <span>{formatDate(mediaInformation.upload_date)}</span>
                             </div>
                         </div>
                         <p className={styles.mediaDescription}>
-                            {mediaInfo.description || 'Connect to start streaming'}
+                            {mediaInformation.description || CONNECT_PROMPT}
                         </p>
                     </div>
                 </div>
@@ -782,7 +1229,7 @@ export default function AudioStreamPlayer() {
                     <canvas
                         ref={canvasRef}
                         className={styles.visualizerCanvas}
-                        style={{ display: 'none' }}
+                        style={{ display: HIDDEN_DISPLAY }}
                     />
                 </div>
 
@@ -790,33 +1237,33 @@ export default function AudioStreamPlayer() {
                     <div className={styles.volumeIcon}>🔊</div>
                     <input
                         type="range"
-                        min="0"
-                        max="100"
+                        min={MINIMUM_VOLUME}
+                        max={MAXIMUM_VOLUME}
                         value={volume}
-                        onChange={handleVolumeChange}
+                        onChange={changeVolume}
                         className={styles.volumeSlider}
                     />
                 </div>
 
                 <div className={styles.controls}>
                     <button
-                        onClick={handleStart}
-                        disabled={isConnected}
-                        className={styles.btn}
+                        onClick={startPlayback}
+                        disabled={isConnected || isLoading}
+                        className={styles.button}
                     >
                         Start
                     </button>
                     <button
-                        onClick={handleStop}
+                        onClick={stopPlayback}
                         disabled={!isConnected}
-                        className={styles.btn}
+                        className={styles.button}
                     >
                         Stop
                     </button>
                 </div>
 
                 <div className={styles.statusPanel}>
-                    <div className={`${styles.status} ${statusConnected ? styles.statusConnected : ''}`}>
+                    <div className={`${styles.status} ${statusConnected ? styles.statusConnected : ""}`}>
                         {isLoading && <span className={styles.loadingSpinner}></span>}
                         {statusText}
                     </div>
@@ -824,7 +1271,7 @@ export default function AudioStreamPlayer() {
 
                 <div className={styles.footerSection}>
                     <a
-                        href="https://github.com/PulseBeat02/mcav"
+                        href={GITHUB_URL}
                         className={styles.footerLink}
                         title="View on GitHub"
                     >
@@ -835,7 +1282,7 @@ export default function AudioStreamPlayer() {
                         <span>GitHub</span>
                     </a>
                     <a
-                        href="https://mcav.readthedocs.io/en/latest/intro.html"
+                        href={DOCUMENTATION_URL}
                         className={styles.footerLink}
                         title="Documentation"
                     >
@@ -849,4 +1296,6 @@ export default function AudioStreamPlayer() {
             </div>
         </div>
     );
-}
+};
+
+export default AudioStreamPlayer;

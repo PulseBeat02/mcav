@@ -18,31 +18,45 @@
 package me.brandonli.mcav.media.player.attachable;
 
 /**
- * Represents a callback interface for audio and video that can be attached to a player.
+ * A slot on a player that holds one value, such as a pipeline or a target size, which can be attached, replaced,
+ * and detached at any time, including while the player is playing. A detached slot holds a harmless default so
+ * players never have to check for null.
  *
- * @param <T> The type of pipeline the callback is associated with.
+ * <p>Implementations in this library are thread-safe.
+ *
+ * @param <ValueType> the type of value the slot holds
+ * @since 1.0.0
  */
-public interface AttachableCallback<T> {
+public interface AttachableCallback<ValueType> {
   /**
-   * Attaches the given object to the callback.
-   * @param obj the object to attach
+   * Puts a value into the slot, replacing the previous one.
+   *
+   * @param value the non-null value, retained by reference; replacing a value does not release it
+   * @throws NullPointerException if {@code value} is null
+   * @since 1.0.0
    */
-  void attach(final T obj);
+  void attach(final ValueType value);
 
   /**
-   * Detaches the currently attached object from the callback.
+   * Empties the slot, restoring its default.
+   *
+   * @since 1.0.0
    */
   void detach();
 
   /**
-   * Checks if an object is currently attached to the callback.
-   * @return true if an object is attached, false otherwise
+   * Returns whether a value was explicitly attached, even if it is the fallback value.
+   *
+   * @return a snapshot of the attached state, which can change immediately after this call
+   * @since 1.0.0
    */
   boolean isAttached();
 
   /**
-   * Gets the currently attached object.
-   * @return the currently attached object
+   * Returns the attached value, or the default when nothing is attached.
+   *
+   * @return the value
+   * @since 1.0.0
    */
-  T retrieve();
+  ValueType retrieve();
 }

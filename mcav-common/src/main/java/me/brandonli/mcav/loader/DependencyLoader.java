@@ -19,148 +19,458 @@ package me.brandonli.mcav.loader;
 
 import static java.util.Objects.requireNonNull;
 
-import java.io.IOException;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
+import com.google.common.base.Throwables;
+import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import me.brandonli.mcav.MCAVException;
+import me.brandonli.mcav.capability.Availability;
 import me.brandonli.mcav.capability.Capability;
-import me.brandonli.mcav.capability.installer.vlc.VLCInstallationKit;
-import me.brandonli.mcav.capability.installer.vlc.VLCInstaller;
-import me.brandonli.mcav.capability.installer.ytdlp.YTDLPInstaller;
-import me.brandonli.mcav.dependency.PackageInstaller;
+import me.brandonli.mcav.capability.installer.FileMode;
+import me.brandonli.mcav.capability.installer.Installer;
+import me.brandonli.mcav.capability.installer.debian.DebianLibraryInstaller;
+import me.brandonli.mcav.capability.installer.vlc.VlcInstallationKit;
+import me.brandonli.mcav.capability.installer.ytdlp.YtdlpInstaller;
+import me.brandonli.mcav.utils.IoUtils;
+import me.brandonli.mcav.utils.ffmpeg.FfmpegExecutableProvider;
 import me.brandonli.mcav.utils.natives.NativeLoadingException;
-import org.bytedeco.ffmpeg.ffmpeg;
+import me.brandonli.mcav.utils.os.Arch;
+import me.brandonli.mcav.utils.os.Bits;
+import me.brandonli.mcav.utils.os.Os;
+import me.brandonli.mcav.utils.os.OsUtils;
+import me.brandonli.mcav.utils.os.Platform;
 import org.bytedeco.ffmpeg.global.avutil;
 import org.bytedeco.javacpp.Loader;
-import org.bytedeco.javacv.FFmpegLogCallback;
-import org.bytedeco.opencv.presets.opencv_dnn_superres;
+import org.bytedeco.opencv.presets.opencv_core;
+import org.bytedeco.opencv.presets.opencv_imgcodecs;
+import org.bytedeco.opencv.presets.opencv_imgproc;
+import org.bytedeco.opencv.presets.opencv_objdetect;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * DependencyLoader is responsible for loading JavaCV modules and installing optional dependencies
- * like VLC and yt-dlp.
+ * Loads the native libraries of JavaCV and installs the optional programs VLC and yt-dlp.
+ *
+ * <p>Every optional program or native library maps to a {@link Capability}. When one cannot be installed or loaded,
+ * the capability is removed instead of failing the whole library, so features that do not need it keep working.
+ * All methods are called by {@link me.brandonli.mcav.MCAV} and are not meant to be called directly: the natives are
+ * loaded during installation, and VLC and yt-dlp are installed afterward on two background threads at the same time,
+ * so the capabilities are thread-safe. A background thread that is interrupted, because the library was released,
+ * stops its installation; the capability is then removed and the cancellation is logged instead of a warning.
+ *
+ * @since 1.0.0
  */
 public final class DependencyLoader {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(DependencyLoader.class);
 
-  private static final List<Class<?>> CLASSES = List.of(
-    org.bytedeco.opencv.presets.opencv_bgsegm.class,
-    org.bytedeco.opencv.presets.opencv_face.class,
-    org.bytedeco.opencv.presets.opencv_img_hash.class,
-    org.bytedeco.opencv.presets.opencv_tracking.class,
-    org.bytedeco.opencv.presets.opencv_ximgproc.class,
-    org.bytedeco.opencv.presets.opencv_xphoto.class,
-    opencv_dnn_superres.class
-  );
+  private static final String JNI_AVDEVICE = "jniavdevice";
+  private static final String AVDEVICE_CLASS = "org.bytedeco.ffmpeg.global.avdevice";
 
-  private final EnumSet<Capability> capabilities;
+  private static final List<Class<?>> OPENCV_MODULES = List.of(opencv_core.class, opencv_imgproc.class, opencv_imgcodecs.class);
 
-  DependencyLoader() {
-    this.capabilities = EnumSet.allOf(Capability.class);
+  private static final String PATHS_FIRST_PROPERTY = "org.bytedeco.javacpp.pathsFirst";
+  private static final String PATHS_FIRST_VALUE = "false";
+
+  static final String OPENCV_THREADS_PROPERTY = "mcav.opencv.threads";
+  private static final int DEFAULT_OPENCV_THREADS = 1;
+
+  private static final String GTK2_LIBRARY = "libgtk-x11-2.0.so.0";
+
+  private static final String CACHE_PROPERTY = "org.bytedeco.javacpp.cachedir";
+  private static final String CACHE_ALIAS_PROPERTY = "org.bytedeco.javacpp.cacheDir";
+  private static final String USER_HOME_PROPERTY = "user.home";
+
+  private static final String HOME_CACHE_ROOT = ".javacpp";
+  private static final String HOME_CACHE_DIRECTORY = "cache";
+  private static final String CACHE_FOLDER = "javacpp";
+
+  private final Set<Capability> capabilities;
+  private final Map<Capability, Object> preparations;
+  private final Logger logger;
+  private final Predicate<String> systemLibraries;
+  private final Supplier<DebianLibraryInstaller> gtk2Installers;
+
+  /**
+   * Creates a loader. {@link me.brandonli.mcav.MCAV} creates one for you; only create your own if you embed
+   * the installation steps into a custom bootstrap.
+   *
+   * @since 1.0.0
+   */
+  public DependencyLoader() {
+    this(LOGGER);
+  }
+
+  // Takes the logger, so a test sees each log call, which kills the mutants that skip them.
+  @VisibleForTesting
+  DependencyLoader(final Logger logger) {
+    this(logger, OsUtils::isLibraryAvailable, DebianLibraryInstaller::createGtk2Installer);
+  }
+
+  @VisibleForTesting
+  DependencyLoader(final Logger logger, final Predicate<String> systemLibraries, final Supplier<DebianLibraryInstaller> gtk2Installers) {
+    // VLC and yt-dlp remove their capabilities from two threads at the same time, which a plain EnumSet can lose
+    final Set<Capability> available = ConcurrentHashMap.newKeySet();
+    final Set<Capability> every = EnumSet.allOf(Capability.class);
+    available.addAll(every);
+    this.capabilities = available;
+    this.preparations = new EnumMap<>(Capability.class);
+    this.logger = logger;
+    this.systemLibraries = systemLibraries;
+    this.gtk2Installers = gtk2Installers;
   }
 
   /**
-   * Internal implementation
+   * Returns whether no preparation has recorded a failure for {@code capability}. A new loader optimistically contains
+   * every capability, so this method alone is not a readiness test. Normal callers should use
+   * {@link me.brandonli.mcav.MCAVApi#hasCapability(Capability)}, which also tracks background completion.
    *
    * @param capability the capability to check
-   * @return true if the capability is supported, false otherwise
+   * @return true if the last preparation of the capability did not fail; initially true for every capability
+   * @throws NullPointerException if {@code capability} is null
+   * @since 1.0.0
    */
   public boolean hasCapability(final Capability capability) {
+    Preconditions.checkNotNull(capability, "Capability must not be null!");
+
     return this.capabilities.contains(capability);
   }
 
   /**
-   * Internal implementation
+   * Loads the native libraries of FFmpeg and the OpenCV modules the filters use. The libraries are extracted from
+   * the platform jars into the JavaCPP cache on first use, which takes a few seconds once per machine. Whether face
+   * detection is available afterward is reported by {@link Capability#FACE_DETECTION}.
+   *
+   * <p>JavaCV ships no natives for FreeBSD on any processor or for Windows on ARM, so there it fails at once with a
+   * message that names the platform.
+   *
+   * @throws NativeLoadingException if the libraries cannot be loaded on this platform, or it has none
+   * @since 1.0.0
    */
   public void loadModules() {
-    final long start = System.currentTimeMillis();
-    LOGGER.info("Loading JavaCV modules...");
+    final Platform platform = Platform.getCurrentPlatform();
+    this.loadModules(platform, () -> this.loadNatives(platform));
+  }
 
+  @VisibleForTesting
+  void loadModules(final Platform platform, final Runnable nativeLoader) {
+    final boolean bundled = this.hasBundledNatives(platform);
+    if (!bundled) {
+      final String message = "Platform %s has no FFmpeg and OpenCV natives!".formatted(platform);
+      throw new NativeLoadingException(message);
+    }
+
+    final long start = System.currentTimeMillis();
+    LOGGER.info("Loading the JavaCV natives.");
     try {
-      load();
-    } catch (final Throwable error) {
-      final PackageInstaller installer = new PackageInstaller();
-      installer.install();
-      load();
+      nativeLoader.run();
+    } catch (final UnsatisfiedLinkError | NoClassDefFoundError exception) {
+      final String reason = exception.getMessage();
+      final String message = "Failed with \"%s\" while loading the JavaCV natives!".formatted(reason);
+      throw new NativeLoadingException(message, exception);
     }
 
     final long end = System.currentTimeMillis();
-    LOGGER.info("JavaCV modules loaded in {} ms", end - start);
+    final long elapsed = end - start;
+    LOGGER.info("JavaCV natives loaded in {} ms.", elapsed);
   }
 
-  private static void load() {
-    System.setProperty("org.bytedeco.openblas.load", "none"); // fix OpenBlas hanging
-    System.setProperty("org.bytedeco.javacpp.pathsFirst", "true");
-    FFmpegLogCallback.set();
+  private boolean hasBundledNatives(final Platform platform) {
+    final Os os = platform.getOs();
+    final Arch architecture = platform.getArch();
+    return switch (os) {
+      case WINDOWS -> architecture != Arch.ARM;
+      case MAC, LINUX -> true;
+      case FREEBSD, OTHER -> false;
+    };
+  }
+
+  @VisibleForTesting
+  void loadNatives(final Platform platform) {
+    this.configureJavaCpp();
     Loader.load(Loader.class);
-    loadFFmpeg();
-    CLASSES.forEach(Loader::load);
-    FFmpegLogCallback.setLevel(avutil.AV_LOG_ERROR);
+    // extracting the ffmpeg program loads every FFmpeg library, after the system libraries that they link
+    this.loadFfmpeg(FfmpegExecutableProvider::getFfmpegPath, this::configureFfmpegLogging);
+    for (final Class<?> module : OPENCV_MODULES) {
+      Loader.load(module);
+    }
+
+    this.configureOpenCvThreads();
+    this.loadFaceDetection(() -> this.loadObjectDetection(platform));
   }
 
-  private static void loadFFmpeg() {
-    try {
-      Loader.load(ffmpeg.class);
-    } catch (final UnsatisfiedLinkError e) {
-      final String msg = requireNonNull(e.getMessage());
-      if (msg.contains("jniavdevice")) {
-        LOGGER.warn("jniavdevice is not available, some features may not work properly.");
-        return;
-      }
-      throw new NativeLoadingException(e.getMessage(), e);
+  /*
+   * One thread by default keeps OpenCV's own work, such as a resize, on the calling thread: OpenCV's pool would outlive
+   * every player and work outside the encoders' budget.
+   */
+  @VisibleForTesting
+  void configureOpenCvThreads() {
+    final int threads = Integer.getInteger(OPENCV_THREADS_PROPERTY, DEFAULT_OPENCV_THREADS);
+    org.bytedeco.opencv.global.opencv_core.setNumThreads(threads); // fqn: a presets class of this name is imported to load the natives
+  }
+
+  // org.bytedeco.openblas.load is not set to none: that means the application brings BLAS, but OpenCV's natives link OpenBLAS.
+  @VisibleForTesting
+  void configureJavaCpp() {
+    // the JNI glue is built against the bundled FFmpeg and OpenCV; a system copy of another version would fail to link or crash
+    final String current = System.getProperty(PATHS_FIRST_PROPERTY);
+    if (current == null) {
+      System.setProperty(PATHS_FIRST_PROPERTY, PATHS_FIRST_VALUE);
     }
+
+    this.configureJavaCppCache();
+  }
+
+  // JavaCPP only checks that ~/.javacpp/cache is writable, so its natives fail to load from a home mounted noexec
+  private void configureJavaCppCache() {
+    final @Nullable String configured = System.getProperty(CACHE_PROPERTY);
+    final @Nullable String configuredAlias = System.getProperty(CACHE_ALIAS_PROPERTY);
+    if (configured != null || configuredAlias != null) {
+      return;
+    }
+
+    final @Nullable String homeOrNull = System.getProperty(USER_HOME_PROPERTY);
+    final String home = requireNonNull(homeOrNull, "The JVM always sets the user home!");
+    final Path homeCache = Path.of(home, HOME_CACHE_ROOT, HOME_CACHE_DIRECTORY);
+    final boolean runnable = IoUtils.createRunnableFolder(homeCache);
+    if (runnable) {
+      return;
+    }
+
+    final Path cache = IoUtils.getCachedFolder();
+    final Path fallback = cache.resolve(CACHE_FOLDER);
+    final String rawFallback = fallback.toString();
+    LOGGER.warn("JavaCPP cache folder {} cannot be written or cannot run programs, using {} instead.", homeCache, fallback);
+    System.setProperty(CACHE_PROPERTY, rawFallback);
+  }
+
+  private void loadObjectDetection(final Platform platform) {
+    this.provideGtk2(platform, this.systemLibraries, this.gtk2Installers);
+    Loader.load(opencv_objdetect.class);
+  }
+
+  // Object detection links OpenCV's GUI module, which needs GTK 2 on Linux; a system without it gets the pinned Debian packages.
+  @VisibleForTesting
+  void provideGtk2(
+    final Platform platform,
+    final Predicate<String> systemLibraries,
+    final Supplier<DebianLibraryInstaller> installerFactory
+  ) {
+    final boolean debianPackages = this.hasDebianGtk2(platform);
+    if (!debianPackages) {
+      return;
+    }
+
+    final boolean installed = systemLibraries.test(GTK2_LIBRARY);
+    if (installed) {
+      return;
+    }
+
+    try {
+      this.installGtk2(installerFactory);
+    } catch (final MCAVException exception) {
+      LOGGER.warn("GTK 2 could not be installed, so face detection is not available.", exception);
+    }
+  }
+
+  private boolean hasDebianGtk2(final Platform platform) {
+    final Os os = platform.getOs();
+    final Arch architecture = platform.getArch();
+    final Bits bits = platform.getBits();
+    return os == Os.LINUX && bits == Bits.BITS_64 && architecture != Arch.OTHER;
+  }
+
+  private void installGtk2(final Supplier<DebianLibraryInstaller> installerFactory) {
+    final DebianLibraryInstaller installer = installerFactory.get();
+    installer.download(FileMode.EXECUTABLE);
+    installer.loadLibraries();
+  }
+
+  @VisibleForTesting
+  void loadFaceDetection(final Runnable objectDetectionLoader) {
+    // where GTK 2 cannot be provided, only face detection is lost
+    final String feature = Capability.FACE_DETECTION.getDisplayName();
+    final boolean available = this.loadOptionalModule(objectDetectionLoader, feature);
+    if (available) {
+      this.capabilities.add(Capability.FACE_DETECTION);
+    } else {
+      this.capabilities.remove(Capability.FACE_DETECTION);
+    }
+  }
+
+  @VisibleForTesting
+  boolean loadOptionalModule(final Runnable nativeLoader, final String feature) {
+    try {
+      nativeLoader.run();
+
+      return true;
+    } catch (final LinkageError exception) {
+      final String reason = exception.getMessage();
+      LOGGER.warn("{} is not available on this system, because its native libraries failed with \"{}\" while loading.", feature, reason);
+
+      return false;
+    }
+  }
+
+  // Later loads in the same JVM, as after a plugin is enabled again, get a NoClassDefFoundError for the device library's class.
+  @VisibleForTesting
+  void loadFfmpeg(final Runnable ffmpegLoader, final Runnable setup) {
+    try {
+      ffmpegLoader.run();
+    } catch (final UnsatisfiedLinkError | NoClassDefFoundError exception) {
+      final boolean avdeviceOnly = Throwables.getCausalChain(exception)
+        .stream()
+        .map(Throwable::getMessage)
+        .anyMatch(message -> message != null && (message.contains(JNI_AVDEVICE) || message.endsWith(AVDEVICE_CLASS)));
+      if (!avdeviceOnly) {
+        final String reason = exception.getMessage();
+        final String message = "Failed with \"%s\" while loading FFmpeg!".formatted(reason);
+        throw new NativeLoadingException(message, exception);
+      }
+
+      LOGGER.warn("The FFmpeg device library is not available, capture devices will not work.");
+    }
+
+    setup.run();
+  }
+
+  private void configureFfmpegLogging() {
+    final FfmpegLogForwarder forwarder = FfmpegLogForwarder.getInstance();
+    avutil.setLogCallback(forwarder);
+    avutil.av_log_set_level(avutil.AV_LOG_ERROR);
   }
 
   /**
-   * Internal implementation
+   * Finds or installs VLC. If VLC is not available for this platform or the installation fails, the
+   * {@link Capability#VLC} capability is removed.
+   *
+   * @since 1.0.0
    */
-  public void installVLC() {
+  public void installVlc() {
+    this.installVlc(this::startInstallationKit);
+  }
+
+  @VisibleForTesting
+  void installVlc(final VlcStarter starter) {
+    final Object preparation = this.beginPreparation(Capability.VLC);
+    this.logger.info("Preparing VLC.");
+    final long start = System.currentTimeMillis();
     try {
-      final VLCInstaller installer = VLCInstaller.create();
-      if (!installer.isSupported()) {
-        this.capabilities.remove(Capability.VLC);
-        LOGGER.info("VLC is not enabled, skipping installation.");
+      starter.start();
+      this.recordPreparation(Capability.VLC, preparation, Availability.AVAILABLE);
+      final long end = System.currentTimeMillis();
+      final long elapsed = end - start;
+      this.logger.info("VLC ready in {} ms.", elapsed);
+    } catch (final RuntimeException | LinkageError exception) {
+      this.recordPreparation(Capability.VLC, preparation, Availability.UNAVAILABLE);
+
+      final boolean cancelled = this.isCancelled();
+      if (cancelled) {
+        this.logCancellation(Capability.VLC);
         return;
       }
-      LOGGER.info("Installing VLC...");
-      final long start = System.currentTimeMillis();
-      VLCInstallationKit.create().start();
-      final long end = System.currentTimeMillis();
-      LOGGER.info("VLC installation took {} ms", end - start);
-    } catch (final IOException e) {
-      this.capabilities.remove(Capability.VLC);
-      final String msg = e.getMessage();
-      if (msg != null) {
-        LOGGER.error(msg);
-      }
-      LOGGER.info("Failed to install VLC, skipping installation.");
+
+      final String reason = exception.getMessage();
+      this.logger.warn("VLC is not available because of \"{}\", so VLC players cannot be used.", reason);
     }
   }
 
-  /**
-   * Internal implementation
-   */
-  public void installYTDLP() {
-    try {
-      final YTDLPInstaller installer = YTDLPInstaller.create();
-      if (!installer.isSupported()) {
-        this.capabilities.remove(Capability.YT_DLP);
-        LOGGER.info("yt-dlp is not enabled, skipping installation.");
+  private Object beginPreparation(final Capability capability) {
+    final Object preparation = new Object();
+    synchronized (this.preparations) {
+      this.preparations.put(capability, preparation);
+    }
+
+    return preparation;
+  }
+
+  private void recordPreparation(final Capability capability, final Object preparation, final Availability availability) {
+    synchronized (this.preparations) {
+      // Cancellation may return before an uncooperative installer; only the latest attempt owns the capability.
+      if (!preparation.equals(this.preparations.get(capability))) {
         return;
       }
-      LOGGER.info("Installing yt-dlp");
-      final long start = System.currentTimeMillis();
-      YTDLPInstaller.create().download(true);
-      final long end = System.currentTimeMillis();
-      LOGGER.info("yt-dlp installation took {} ms", end - start);
-    } catch (final IOException e) {
-      this.capabilities.remove(Capability.YT_DLP);
-      final String msg = e.getMessage();
-      if (msg != null) {
-        LOGGER.error(msg);
+
+      if (availability == Availability.AVAILABLE) {
+        this.capabilities.add(capability);
+      } else {
+        this.capabilities.remove(capability);
       }
-      LOGGER.info("Failed to install yt-dlp, skipping installation.");
     }
+  }
+
+  private void startInstallationKit() {
+    final VlcInstallationKit kit = VlcInstallationKit.create();
+    final Optional<Path> _ = kit.start();
+  }
+
+  // Releasing the library interrupts its installation threads, so a download failing then is expected and not worth a warning.
+  private boolean isCancelled() {
+    final Thread current = Thread.currentThread();
+    return current.isInterrupted();
+  }
+
+  private void logCancellation(final Capability capability) {
+    final String name = capability.getDisplayName();
+    this.logger.info("Preparing {} was cancelled.", name);
+  }
+
+  /**
+   * Installs yt-dlp. If yt-dlp is not available for this platform or the installation fails, the
+   * {@link Capability#YT_DLP} capability is removed.
+   *
+   * @since 1.0.0
+   */
+  public void installYtdlp() {
+    final YtdlpInstaller installer = YtdlpInstaller.shared();
+    this.installYtdlp(installer);
+  }
+
+  @VisibleForTesting
+  void installYtdlp(final Installer installer) {
+    final Object preparation = this.beginPreparation(Capability.YT_DLP);
+    final boolean supported = installer.isSupported();
+    if (!supported) {
+      this.recordPreparation(Capability.YT_DLP, preparation, Availability.UNAVAILABLE);
+      final Platform platform = Platform.getCurrentPlatform();
+      this.logger.warn("yt-dlp is not available for platform {}, URL parsing cannot be used.", platform);
+      return;
+    }
+
+    this.logger.info("Preparing yt-dlp.");
+    final long start = System.currentTimeMillis();
+    try {
+      installer.download(FileMode.EXECUTABLE);
+      this.recordPreparation(Capability.YT_DLP, preparation, Availability.AVAILABLE);
+      final long end = System.currentTimeMillis();
+      final long elapsed = end - start;
+      this.logger.info("yt-dlp ready in {} ms.", elapsed);
+    } catch (final RuntimeException exception) {
+      this.recordPreparation(Capability.YT_DLP, preparation, Availability.UNAVAILABLE);
+
+      final boolean cancelled = this.isCancelled();
+      if (cancelled) {
+        this.logCancellation(Capability.YT_DLP);
+        return;
+      }
+
+      final String reason = exception.getMessage();
+      this.logger.warn("yt-dlp could not be installed because of \"{}\", so URL parsing cannot be used.", reason);
+    }
+  }
+
+  @FunctionalInterface
+  interface VlcStarter {
+    void start();
   }
 }

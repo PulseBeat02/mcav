@@ -18,21 +18,26 @@
 package me.brandonli.mcav.capability.installer.vlc;
 
 import java.io.Serial;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * Exception thrown to indicate that the current operating system is not supported.
+ * Thrown when VLC cannot be found or installed, or when an installed private copy cannot be loaded.
+ *
+ * <p>This is an {@link MCAVException}: providing VLC is not possible on this system in its current state, which the
+ * caller cannot change. Callers catch it to disable VLC playback and fall back to another player.
+ *
+ * @since 1.0.0
  */
-public class UnsupportedOperatingSystemException extends AssertionError {
+public final class UnsupportedOperatingSystemException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = 885934601050385987L;
 
-  /**
-   * Constructs a new UnsupportedOperatingSystemException with the specified detail message.
-   *
-   * @param message the detail message explaining the reason for the exception
-   */
-  public UnsupportedOperatingSystemException(final String message) {
+  UnsupportedOperatingSystemException(final String message) {
     super(message);
+  }
+
+  UnsupportedOperatingSystemException(final String message, final Throwable cause) {
+    super(message, cause);
   }
 }

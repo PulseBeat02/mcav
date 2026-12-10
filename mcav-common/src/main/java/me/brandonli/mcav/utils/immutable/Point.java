@@ -17,45 +17,101 @@
  */
 package me.brandonli.mcav.utils.immutable;
 
+import com.google.common.base.MoreObjects;
+import java.util.Objects;
+import org.checkerframework.checker.nullness.qual.Nullable;
+
 /**
- * Represents a two-dimensional point with immutable coordinates.
+ * An immutable point in two dimensions.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class Point {
 
-  private final double x;
-  private final double y;
+  private final double xCoordinate;
+  private final double yCoordinate;
 
-  Point(final double x, final double y) {
-    this.x = x;
-    this.y = y;
+  Point(final double xCoordinate, final double yCoordinate) {
+    this.xCoordinate = xCoordinate;
+    this.yCoordinate = yCoordinate;
   }
 
   /**
-   * Creates a new {@code Point} instance with the specified x and y coordinates.
+   * Creates a point without validating its coordinates. Units depend on the consuming API; NaN, infinities
+   * and signed zero are retained. Equality uses {@link Double#compare(double, double)} for each coordinate.
    *
-   * @param x the x-coordinate of the point
-   * @param y the y-coordinate of the point
-   * @return a new {@code Point} instance with the given coordinates
+   * @param xCoordinate the x coordinate
+   * @param yCoordinate the y coordinate
+   * @return the point
+   * @since 1.0.0
    */
-  public static Point point(final double x, final double y) {
-    return new Point(x, y);
+  public static Point point(final double xCoordinate, final double yCoordinate) {
+    return new Point(xCoordinate, yCoordinate);
   }
 
   /**
-   * Retrieves the x-coordinate of this point.
+   * Returns the x coordinate.
    *
-   * @return the x-coordinate of this point
+   * @return the x coordinate
+   * @since 1.0.0
    */
   public double getX() {
-    return this.x;
+    return this.xCoordinate;
   }
 
   /**
-   * Retrieves the y-coordinate of this point.
+   * Returns the y coordinate.
    *
-   * @return the y-coordinate of this point
+   * @return the y coordinate
+   * @since 1.0.0
    */
   public double getY() {
-    return this.y;
+    return this.yCoordinate;
+  }
+
+  /**
+   * Returns whether {@code other} is a point with the same coordinates.
+   *
+   * @param other the object to compare with
+   * @return whether both match
+   * @since 1.0.0
+   */
+  @Override
+  public boolean equals(final @Nullable Object other) {
+    if (this == other) {
+      return true;
+    }
+
+    if (!(other instanceof final Point point)) {
+      return false;
+    }
+
+    final int xComparison = Double.compare(this.xCoordinate, point.xCoordinate);
+    final int yComparison = Double.compare(this.yCoordinate, point.yCoordinate);
+    return xComparison == 0 && yComparison == 0;
+  }
+
+  /**
+   * Returns a hash code built from both coordinates.
+   *
+   * @return the hash code
+   * @since 1.0.0
+   */
+  @Override
+  public int hashCode() {
+    return Objects.hash(this.xCoordinate, this.yCoordinate);
+  }
+
+  /**
+   * Returns a debugging representation with both coordinates.
+   *
+   * @return the representation
+   * @since 1.0.0
+   */
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this).add("xCoordinate", this.xCoordinate).add("yCoordinate", this.yCoordinate).toString();
   }
 }

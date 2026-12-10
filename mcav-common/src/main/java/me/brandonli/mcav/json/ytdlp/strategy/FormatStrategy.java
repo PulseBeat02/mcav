@@ -17,83 +17,205 @@
  */
 package me.brandonli.mcav.json.ytdlp.strategy;
 
-import java.util.Comparator;
+import com.google.common.base.Preconditions;
+import java.util.List;
 import java.util.Optional;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import me.brandonli.mcav.json.ytdlp.format.Format;
-import me.brandonli.mcav.json.ytdlp.format.URLParseDump;
+import me.brandonli.mcav.json.ytdlp.format.UrlParseDump;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Strategy for selecting a format from a {@link URLParseDump}.
- * <p>
- * This interface defines a method to select a format based on the provided {@link URLParseDump}.
- * Implementations can provide different strategies for selecting formats.
- * </p>
+ * Picks one stream out of the streams yt-dlp found for a page.
+ *
+ * <p>yt-dlp lists many streams per video, typically separate audio and video streams in several qualities and
+ * protocols. A strategy encodes a preference, such as the best quality audio or an MP4 video over plain HTTPS,
+ * which players decode most reliably. Built-in strategies skip entries missing the extension
+ * or protocol marker they require. A missing format list selects nothing. Quality strategies compare the
+ * numeric {@link Format#getQuality()} value, including its default zero value; they do not calculate a bitrate or
+ * resolution score. Built-in strategies are stateless, and the metadata they read is immutable. Selected formats
+ * are borrowed objects from the dump, not copies.
+ *
+ * <p>yt-dlp lists the streams from worst to best. The quality strategies therefore break ties in that order: among
+ * streams of equal quality, the best quality strategies pick the stream listed last and the lowest quality
+ * strategies pick the stream listed first.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface FormatStrategy {
   /**
-   * Selects a format from the given {@link URLParseDump}.
+   * The lowest quality audio-only stream.
    *
-   * @param dump the {@link URLParseDump} to parse
-   * @return an {@link Optional} containing the selected format, or an empty {@link Optional} if no format
-   */
-  Optional<Format> select(final URLParseDump dump);
-
-  /**
-   * Selects the lowest quality audio format from the given {@link URLParseDump}.
+   * @since 1.0.0
    */
   FormatStrategy LOWEST_QUALITY_AUDIO = dump ->
-    dump.formats.stream().filter(format -> !format.audio_ext.equals("none")).min(Comparator.comparingDouble(format -> format.quality));
+    pick(dump, FormatStrategy::hasAudio, (candidate, current) -> candidate.getQuality() < current.getQuality());
 
   /**
-   * Selects the lowest quality video format from the given {@link URLParseDump}.
+   * The lowest quality stream that contains video.
+   *
+   * @since 1.0.0
    */
   FormatStrategy LOWEST_QUALITY_VIDEO = dump ->
-    dump.formats.stream().filter(format -> !format.video_ext.equals("none")).min(Comparator.comparingDouble(format -> format.quality));
+    pick(dump, FormatStrategy::hasVideo, (candidate, current) -> candidate.getQuality() < current.getQuality());
 
   /**
-   * A {@link FormatStrategy} that selects the audio format with the highest quality from a given
-   * {@link URLParseDump}, excluding formats with no audio extension.
-   * <p>
-   * This strategy filters out formats where the audio extension is "none" and selects the format
-   * with the maximum quality value based on a comparator.
-   * </p>
+   * The highest quality audio-only stream.
+   *
+   * @since 1.0.0
    */
   FormatStrategy BEST_QUALITY_AUDIO = dump ->
-    dump.formats.stream().filter(format -> !format.audio_ext.equals("none")).max(Comparator.comparingDouble(format -> format.quality));
+    pick(dump, FormatStrategy::hasAudio, (candidate, current) -> candidate.getQuality() >= current.getQuality());
 
   /**
-   * A {@link FormatStrategy} that selects the video format with the highest quality
-   * from the provided {@link URLParseDump}.
-   * <p>
-   * This strategy filters out formats where the video extension is "none" and
-   * selects the format with the highest quality value.
-   * <p>
-   * The quality comparison is based on a descending order, ensuring the
-   * highest quality video format is chosen.
+   * The highest quality stream that contains video.
+   *
+   * @since 1.0.0
    */
   FormatStrategy BEST_QUALITY_VIDEO = dump ->
-    dump.formats.stream().filter(format -> !format.video_ext.equals("none")).max(Comparator.comparingDouble(format -> format.quality));
+    pick(dump, FormatStrategy::hasVideo, (candidate, current) -> candidate.getQuality() >= current.getQuality());
 
   /**
-   * Selects the first available audio format from the given {@link URLParseDump}.
+   * The first audio-only stream, in the order yt-dlp listed them.
+   *
+   * @since 1.0.0
    */
-  FormatStrategy FIRST_AUDIO = dump -> dump.formats.stream().filter(format -> !format.audio_ext.equals("none")).findAny();
+  FormatStrategy FIRST_AUDIO = dump -> first(dump, FormatStrategy::hasAudio);
 
   /**
-   * Selects the first available video format from the given {@link URLParseDump}.
+   * The first stream that contains video, in the order yt-dlp listed them.
+   *
+   * @since 1.0.0
    */
-  FormatStrategy FIRST_VIDEO = dump -> dump.formats.stream().filter(format -> !format.video_ext.equals("none")).findAny();
+  FormatStrategy FIRST_VIDEO = dump -> first(dump, FormatStrategy::hasVideo);
 
   /**
-   * Selects the first available audio format with the "webm" extension from the given {@link URLParseDump}.
+   * The first WebM audio stream served over plain HTTPS, which players decode without extra protocols.
+   *
+   * @since 1.0.0
    */
-  FormatStrategy PREFER_WEBM_AUDIO = dump ->
-    dump.formats.stream().filter(format -> format.audio_ext.equals("webm")).filter(format -> format.protocol.equals("https")).findAny();
+  FormatStrategy PREFER_WEBM_AUDIO = dump -> first(dump, format -> isHttps(format) && hasAudioExtension(format, "webm"));
 
   /**
-   * Selects the first available video format with the "webm" extension from the given {@link URLParseDump}.
+   * The first MP4 video stream served over plain HTTPS, which players decode without extra protocols.
+   *
+   * @since 1.0.0
    */
-  FormatStrategy PREFER_MP4_VIDEO = dump ->
-    dump.formats.stream().filter(format -> format.video_ext.equals("mp4")).filter(format -> format.protocol.equals("https")).findAny();
+  FormatStrategy PREFER_MP4_VIDEO = dump -> first(dump, format -> isHttps(format) && hasVideoExtension(format, "mp4"));
+
+  /**
+   * Selects a stream.
+   *
+   * @param dump the metadata yt-dlp produced
+   * @return the selected stream, or empty if no stream matches
+   * @throws NullPointerException if {@code dump} is null when using a built-in strategy
+   * @since 1.0.0
+   */
+  Optional<Format> select(final UrlParseDump dump);
+
+  /**
+   * Classifies a stream by its audio-extension marker. A reported {@link Format#getAudioExtension()} other than
+   * {@code none} is accepted, as used for audio-only formats in yt-dlp metadata. This does not independently
+   * inspect the video extension, codecs or URL.
+   *
+   * @param format the non-null stream metadata
+   * @return true if its audio-extension marker is present and not {@code none}
+   * @throws NullPointerException if {@code format} is null
+   * @since 1.0.0
+   */
+  static boolean hasAudio(final Format format) {
+    Preconditions.checkNotNull(format, "Format must not be null!");
+
+    final Optional<String> audioExtension = format.getAudioExtension();
+    final Optional<String> reported = audioExtension.filter(FormatStrategy::isReported);
+    return reported.isPresent();
+  }
+
+  /**
+   * Returns whether a stream contains video, with or without audio.
+   *
+   * @param format the stream
+   * @return true if {@link Format#getVideoExtension()} is present and not {@code none}; no stream is opened or inspected
+   * @throws NullPointerException if {@code format} is null
+   * @since 1.0.0
+   */
+  static boolean hasVideo(final Format format) {
+    Preconditions.checkNotNull(format, "Format must not be null!");
+
+    final Optional<String> videoExtension = format.getVideoExtension();
+    final Optional<String> reported = videoExtension.filter(FormatStrategy::isReported);
+    return reported.isPresent();
+  }
+
+  /**
+   * Returns whether a stream is served over plain HTTPS rather than a streaming protocol such as HLS or DASH.
+   *
+   * @param format the stream
+   * @return true if {@link Format#getProtocol()} equals {@code https}, case-sensitively; the URL is not parsed
+   * @throws NullPointerException if {@code format} is null
+   * @since 1.0.0
+   */
+  static boolean isHttps(final Format format) {
+    Preconditions.checkNotNull(format, "Format must not be null!");
+
+    final Optional<String> protocol = format.getProtocol();
+    final Optional<String> https = protocol.filter("https"::equals);
+    return https.isPresent();
+  }
+
+  private static List<Format> formats(final UrlParseDump dump) {
+    Preconditions.checkNotNull(dump, "Dump must not be null!");
+
+    return dump.getFormats();
+  }
+
+  private static boolean isReported(final String extension) {
+    return !extension.equals("none");
+  }
+
+  private static boolean hasAudioExtension(final Format format, final String extension) {
+    final Optional<String> audioExtension = format.getAudioExtension();
+    final Optional<String> matching = audioExtension.filter(extension::equals);
+    return matching.isPresent();
+  }
+
+  private static boolean hasVideoExtension(final Format format, final String extension) {
+    final Optional<String> videoExtension = format.getVideoExtension();
+    final Optional<String> matching = videoExtension.filter(extension::equals);
+    return matching.isPresent();
+  }
+
+  private static Optional<Format> first(final UrlParseDump dump, final Predicate<Format> filter) {
+    final List<Format> formats = formats(dump);
+    for (final Format format : formats) {
+      if (filter.test(format)) {
+        return Optional.of(format);
+      }
+    }
+
+    return Optional.empty();
+  }
+
+  private static Optional<Format> pick(
+    final UrlParseDump dump,
+    final Predicate<Format> filter,
+    final BiPredicate<Format, Format> replaces
+  ) {
+    final List<Format> formats = formats(dump);
+    @Nullable Format picked = null;
+    for (final Format format : formats) {
+      if (!filter.test(format)) {
+        continue;
+      }
+      if (picked == null || replaces.test(format, picked)) {
+        picked = format;
+      }
+    }
+
+    return Optional.ofNullable(picked);
+  }
 }

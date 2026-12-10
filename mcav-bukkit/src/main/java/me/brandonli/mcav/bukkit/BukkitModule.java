@@ -17,53 +17,123 @@
  */
 package me.brandonli.mcav.bukkit;
 
+import com.google.common.base.Preconditions;
 import me.brandonli.mcav.bukkit.media.lookup.BlockPaletteLookup;
 import me.brandonli.mcav.bukkit.utils.PacketUtils;
+import me.brandonli.mcav.bukkit.utils.versioning.ServerEnvironment;
+import me.brandonli.mcav.bukkit.utils.versioning.UnsupportedServerVersionException;
 import me.brandonli.mcav.module.MCAVModule;
 import org.bukkit.plugin.Plugin;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * The main entry point for Bukkit integration. Requires injection of a plugin instance to load
- * listeners and schedulers.
+ * The entry point of the Bukkit integration.
+ *
+ * <p>The module only supports the Minecraft version named by {@link ServerEnvironment#SUPPORTED_MINECRAFT_VERSION}.
+ * After installing the module, a plugin instance must be injected with {@link #inject(Plugin)} before any Bukkit
+ * feature is used, because listeners and tasks have to be registered on behalf of a plugin.
+ *
+ * {@snippet :
+ * final MCAVApi api = MCAV.api();
+ * api.install(BukkitModule.class);
+ * final BukkitModule module = api.getModule(BukkitModule.class);
+ * module.inject(plugin);
+ * }
+ *
+ * <p>Initialize and stop this module on the server's main thread. The injected plugin remains caller-owned.
+ * The module does not track or release players, holograms, image displays or hosted resource packs;
+ * release those resources before disabling the plugin.
+ *
+ * @since 1.0.0
  */
 public final class BukkitModule implements MCAVModule {
 
-  private static Plugin PLUGIN;
+  private static final String MODULE_NAME = "bukkit";
 
-  BukkitModule() {
-    // no-op
-  }
+  private static volatile @Nullable Plugin injectedPlugin;
 
-  /**
-   * Injects a Plugin instance
-   *
-   * @param plugin the Plugin instance
-   */
-  public void inject(final Plugin plugin) {
-    PLUGIN = plugin;
-    BlockPaletteLookup.init();
-    PacketUtils.init();
-  }
+  BukkitModule() {}
 
   /**
-   * Retrieves the plugin instance.
+   * Registers the listeners of the module again if a plugin was injected before, so the module works again after
+   * it was stopped. Does nothing before the first injection, because {@link #inject(Plugin)} starts the module
+   * once the plugin is known, and does nothing while the injected plugin is disabled, because a disabled plugin
+   * cannot register listeners.
    *
-   * @return the current Plugin instance
+   * @since 1.0.0
    */
-  public static Plugin getPlugin() {
-    return PLUGIN;
-  }
-
   @Override
-  public void start() {}
+  public void start() {
+    final Plugin plugin = injectedPlugin;
+    if (plugin == null || !plugin.isEnabled()) {
+      return;
+    }
 
+    PacketUtils.initialize();
+  }
+
+  /**
+   * Unregisters the listeners of the module. The injected plugin is kept, so the module can be started again.
+   *
+   * <p>The plugin and the packet listener are shared by everything that loaded MCAV's classes from one class loader, so
+   * this stops them for every MCAV instance there, not only for the one released. One instance per plugin, as
+   * {@code MCAV.api()} asks for, never notices.
+   *
+   * @since 1.0.0
+   */
   @Override
   public void stop() {
-    // no-op
+    if (injectedPlugin == null) {
+      return;
+    }
+
+    PacketUtils.shutdown();
   }
 
+  /**
+   * Injects the plugin used for registering listeners and scheduling tasks, and builds all lookup tables. Call
+   * this method once from {@code onEnable}.
+   *
+   * @param plugin the plugin instance
+   * @throws UnsupportedServerVersionException if the server runs an unsupported Minecraft version
+   * @throws NullPointerException              if the plugin is null
+   * @since 1.0.0
+   */
+  public void inject(final Plugin plugin) {
+    Preconditions.checkNotNull(plugin, "Plugin must not be null!");
+
+    ServerEnvironment.checkSupported();
+
+    injectedPlugin = plugin;
+    BlockPaletteLookup.initialize();
+    PacketUtils.initialize();
+  }
+
+  /**
+   * Returns the injected plugin.
+   *
+   * @return the plugin instance
+   * @throws IllegalStateException if no plugin has been injected yet
+   * @since 1.0.0
+   */
+  public static Plugin getPlugin() {
+    final Plugin plugin = injectedPlugin;
+    if (plugin == null) {
+      final String message = "No plugin has been injected, call BukkitModule#inject(Plugin) first!";
+      throw new IllegalStateException(message);
+    }
+
+    return plugin;
+  }
+
+  /**
+   * Returns the name of the module, which is {@code bukkit}.
+   *
+   * @return the name of the module
+   * @since 1.0.0
+   */
   @Override
   public String getModuleName() {
-    return "bukkit";
+    return MODULE_NAME;
   }
 }

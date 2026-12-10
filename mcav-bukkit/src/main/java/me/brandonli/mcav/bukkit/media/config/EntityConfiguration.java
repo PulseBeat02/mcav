@@ -17,15 +17,45 @@
  */
 package me.brandonli.mcav.bukkit.media.config;
 
-import com.google.common.base.Preconditions;
 import java.util.Collection;
 import java.util.UUID;
+import me.brandonli.mcav.bukkit.media.image.EntityImage;
+import me.brandonli.mcav.bukkit.media.result.Characters;
+import me.brandonli.mcav.bukkit.media.result.EntityResult;
 import org.bukkit.Location;
 
 /**
- * Represents a configuration for an entity related prototypes.
+ * Describes an image drawn as colored text inside a text display entity, for use with {@link EntityImage} and
+ * {@link EntityResult}.
+ *
+ * <p>Every pixel is drawn as the configured character in the color of the pixel, and every row of pixels becomes
+ * one line of text. The entity always faces the viewer horizontally. Visibility is checked every server tick,
+ * including viewers added after spawning and players who reconnect; removed online viewers are hidden.
+ *
+ * <p>The viewers collection is not copied, so a concurrent collection can be passed.
+ *
+ * <p>The position is retained by reference. Finish setting it before creating the display and do not
+ * mutate it while rendering. {@link #getPosition()} returns that same mutable location.
+ *
+ * <p>This class is immutable and thread-safe, except for the viewer collection and the position, which it shares with
+ * the caller instead of copying.
+ *
+ * {@snippet :
+ * final int entityWidth = 64;
+ * final int entityHeight = 36;
+ * final EntityConfigurationBuilder builder = EntityConfiguration.builder();
+ * final EntityConfiguration configuration = builder
+ *   .viewers(viewers)
+ *   .position(position)
+ *   .character(Characters.BLACK_SQUARE)
+ *   .entityWidth(entityWidth)
+ *   .entityHeight(entityHeight)
+ *   .build();
+ * }
+ *
+ * @since 1.0.0
  */
-public class EntityConfiguration {
+public final class EntityConfiguration {
 
   private final Collection<UUID> viewers;
   private final String character;
@@ -33,169 +63,79 @@ public class EntityConfiguration {
   private final int entityHeight;
   private final Location position;
 
-  private EntityConfiguration(final Builder<?> builder) {
-    this.viewers = builder.viewers;
-    this.character = builder.character;
-    this.entityWidth = builder.entityWidth;
-    this.entityHeight = builder.entityHeight;
-    this.position = builder.position;
+  EntityConfiguration(
+    final Collection<UUID> viewers,
+    final String character,
+    final int entityWidth,
+    final int entityHeight,
+    final Location position
+  ) {
+    this.viewers = viewers;
+    this.character = character;
+    this.entityWidth = entityWidth;
+    this.entityHeight = entityHeight;
+    this.position = position;
   }
 
   /**
-   * Gets the viewers of this entity configuration.
+   * Creates a new builder for an entity configuration.
    *
-   * @return the viewers
+   * @return a new builder
+   * @since 1.0.0
+   */
+  public static EntityConfigurationBuilder builder() {
+    return new DefaultEntityConfigurationBuilder();
+  }
+
+  /**
+   * Returns the players who see the entity.
+   *
+   * @return the original mutable-or-immutable collection supplied to the builder, without a copy; use a
+   *         concurrent collection if another thread changes membership during rendering
+   * @since 1.0.0
    */
   public Collection<UUID> getViewers() {
     return this.viewers;
   }
 
   /**
-   * Gets the character string associated with this entity configuration.
+   * Returns the text drawn for every pixel, usually a single character such as {@code █}.
    *
-   * @return the character string, which may represent a specific
+   * @return the pixel text
+   * @see Characters
+   * @since 1.0.0
    */
   public String getCharacter() {
     return this.character;
   }
 
   /**
-   * Gets the width of the entity
+   * Returns the width of the image in characters.
    *
-   * @return the width of the entity
+   * @return the width in characters
+   * @since 1.0.0
    */
   public int getEntityWidth() {
     return this.entityWidth;
   }
 
   /**
-   * Retrieves the height of the entity.
+   * Returns the height of the image in lines.
    *
-   * @return the height of the entity
+   * @return the height in lines
+   * @since 1.0.0
    */
   public int getEntityHeight() {
     return this.entityHeight;
   }
 
   /**
-   * Retrieves the current position of the entity.
+   * Returns the position the entity is spawned at.
    *
-   * @return the current position
+   * @return the original location supplied to the builder, without a defensive copy
+   * @since 1.0.0
    */
   public Location getPosition() {
     return this.position;
-  }
-
-  /**
-   * Entity configuration builder abstraction.
-   */
-  public static final class EntityResultBuilder extends Builder<EntityResultBuilder> {
-
-    EntityResultBuilder() {
-      // no-op
-    }
-
-    @Override
-    protected EntityResultBuilder self() {
-      return this;
-    }
-  }
-
-  /**
-   * Creates a new entity configuration builder.
-   *
-   * @return a new entity configuration builder
-   */
-  public static Builder<?> builder() {
-    return new EntityResultBuilder();
-  }
-
-  /**
-   * Abstract builder for entity configurations.
-   *
-   * @param <T> the type of the builder
-   */
-  public abstract static class Builder<T extends Builder<T>> {
-
-    private Collection<UUID> viewers;
-    private String character;
-    private int entityWidth;
-    private int entityHeight;
-    private Location position;
-
-    Builder() {
-      // no-op
-    }
-
-    abstract T self();
-
-    /**
-     * Sets the viewers of this entity configuration.
-     *
-     * @param viewers the viewers to set
-     * @return the builder instance for chaining
-     */
-    public T viewers(final Collection<UUID> viewers) {
-      this.viewers = viewers;
-      return this.self();
-    }
-
-    /**
-     * Sets the character string of this entity configuration.
-     *
-     * @param character the character value to be set
-     * @return the instance of the builder for method chaining
-     */
-    public T character(final String character) {
-      this.character = character;
-      return this.self();
-    }
-
-    /**
-     * Sets the width of the entity.
-     *
-     * @param entityWidth the width of the entity to be set
-     * @return the builder instance for method chaining
-     */
-    public T entityWidth(final int entityWidth) {
-      this.entityWidth = entityWidth;
-      return this.self();
-    }
-
-    /**
-     * Sets the height of the entity.
-     *
-     * @param entityHeight the height of the entity to be set
-     * @return the builder instance for method chaining
-     */
-    public T entityHeight(final int entityHeight) {
-      this.entityHeight = entityHeight;
-      return this.self();
-    }
-
-    /**
-     * Sets the position of the entity.
-     *
-     * @param position the location to set as the entity's position
-     * @return the builder instance for method chaining
-     */
-    public T position(final Location position) {
-      this.position = position;
-      return this.self();
-    }
-
-    /**
-     * Builds the entity configuration.
-     *
-     * @return a new instance of EntityConfiguration
-     */
-    public EntityConfiguration build() {
-      Preconditions.checkNotNull(this.viewers);
-      Preconditions.checkNotNull(this.character);
-      Preconditions.checkNotNull(this.position);
-      Preconditions.checkArgument(this.entityWidth > 0, "Entity width must be positive");
-      Preconditions.checkArgument(this.entityHeight > 0, "Entity height must be positive");
-      return new EntityConfiguration(this);
-    }
   }
 }

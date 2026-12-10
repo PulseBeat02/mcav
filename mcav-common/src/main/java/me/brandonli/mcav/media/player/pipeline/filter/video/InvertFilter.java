@@ -21,23 +21,32 @@ import org.bytedeco.opencv.global.opencv_core;
 import org.bytedeco.opencv.opencv_core.Mat;
 
 /**
- * A video filter that inverts the colors of the video frames.
+ * Inverts the colors of frames, turning every color into its negative.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class InvertFilter extends MatVideoFilter {
+public final class InvertFilter extends MatVideoFilter {
 
   /**
-   * Constructs a new InvertFilter instance.
+   * Creates a new invert filter.
+   *
+   * @since 1.0.0
    */
-  public InvertFilter() {
-    // no-op
-  }
+  public InvertFilter() {}
 
   /**
-   * {@inheritDoc}
+   * Inverts every channel of the frame in place.
+   *
+   * @param matrix the 8-bit BGR matrix of the frame
+   * @return true, because every frame is changed
+   * @since 1.0.0
    */
   @Override
-  boolean modifyMat(final Mat mat) {
-    opencv_core.bitwise_not(mat, mat);
+  protected boolean modifyMat(final Mat matrix) {
+    opencv_core.bitwise_not(matrix, matrix);
+
     return true;
   }
 }

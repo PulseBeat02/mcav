@@ -17,33 +17,52 @@
  */
 package me.brandonli.mcav.media.player.multimedia.cv;
 
-import static java.util.Objects.requireNonNull;
-
 import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
+import me.brandonli.mcav.media.player.multimedia.VideoPlayer;
+import me.brandonli.mcav.media.source.device.DeviceSource;
 import org.bytedeco.javacv.FrameGrabber;
-import org.bytedeco.javacv.VideoInputFrameGrabber;
+import org.bytedeco.javacv.OpenCVFrameGrabber;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Represents a video player that uses a device input (like a webcam) for frame grabbing.
+ * A player that captures video from a camera or capture card by device index, such as {@code 0} for the default webcam.
+ * Devices are opened through OpenCV, which uses the native capture API of every operating system. Create instances with
+ * {@link VideoPlayer#device()} and start them with a {@link DeviceSource}.
+ *
+ * <p>This class is thread-safe.
+ *
+ * @since 1.0.0
  */
-public class VideoInputPlayer extends AbstractVideoPlayerCV {
+public final class VideoInputPlayer extends AbstractVideoPlayerCv {
 
   /**
-   * Constructs a new VideoInputPlayer instance.
+   * Creates a capture device player.
+   *
+   * @since 1.0.0
    */
-  public VideoInputPlayer() {
-    // no-op
-  }
+  public VideoInputPlayer() {}
 
   /**
-   * {@inheritDoc}
+   * Creates an OpenCV grabber for the capture device with the given index, which the player configures and starts.
+   *
+   * @param resource the index of the device as text, such as {@code "0"} for the default webcam
+   * @return a new, unstarted OpenCV grabber of the device
+   * @throws NullPointerException     if the resource is null
+   * @throws IllegalArgumentException if the resource is not a number or is negative
+   * @since 1.0.0
    */
   @Override
-  public FrameGrabber getFrameGrabber(final String uri) {
-    final Integer device = Ints.tryParse(uri);
-    Preconditions.checkNotNull(device);
-    requireNonNull(device); // checker
-    return new VideoInputFrameGrabber(device);
+  protected FrameGrabber createFrameGrabber(final String resource) {
+    Preconditions.checkNotNull(resource, "Resource must not be null!");
+
+    final @Nullable Integer parsedIndex = Ints.tryParse(resource);
+    if (parsedIndex == null || parsedIndex < 0) {
+      final String message = "Device index %s must be a number and must not be negative!".formatted(resource);
+      throw new IllegalArgumentException(message);
+    }
+
+    final int deviceIndex = parsedIndex;
+    return new OpenCVFrameGrabber(deviceIndex);
   }
 }

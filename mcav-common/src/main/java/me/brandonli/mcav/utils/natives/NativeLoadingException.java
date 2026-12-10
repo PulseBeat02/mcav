@@ -18,32 +18,42 @@
 package me.brandonli.mcav.utils.natives;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * Exception thrown to indicate errors during the loading of native libraries.
+ * Thrown when a native library cannot be extracted or loaded.
+ *
+ * <p>This is an {@link MCAVException}: the environment of the library is not in a state that lets it work, because the
+ * natives for this platform are missing or cannot be linked. The caller did nothing wrong, and retrying the same call
+ * in the same environment fails again. It can be caught as a {@link RuntimeException}, rather than as the
+ * {@link LinkageError} it usually wraps, so applications can report an unavailable feature separately from fatal
+ * virtual-machine failures.
+ *
+ * @since 1.0.0
  */
-public class NativeLoadingException extends AssertionError {
+public final class NativeLoadingException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = -1718334825313639127L;
 
   /**
-   * Constructs a new NativeLoadingException with the specified detail message.
+   * Creates an exception with a detail message and no cause.
    *
-   * @param msg the detail message
+   * @param message the detail message naming the library that could not be loaded
+   * @since 1.0.0
    */
-  public NativeLoadingException(final @Nullable String msg) {
-    super(msg);
+  public NativeLoadingException(final String message) {
+    super(message);
   }
 
   /**
-   * Constructs a new NativeLoadingException with the specified detail message and cause.
+   * Creates an exception with a detail message and the failure that caused it.
    *
-   * @param msg   the detail message
-   * @param cause the cause of the exception
+   * @param message the detail message naming the library that could not be loaded
+   * @param cause   the underlying failure, usually a {@link LinkageError}
+   * @since 1.0.0
    */
-  public NativeLoadingException(final @Nullable String msg, final @Nullable Throwable cause) {
-    super(msg, cause);
+  public NativeLoadingException(final String message, final Throwable cause) {
+    super(message, cause);
   }
 }

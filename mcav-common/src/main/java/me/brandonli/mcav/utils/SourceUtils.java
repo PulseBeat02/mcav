@@ -17,141 +17,241 @@
  */
 package me.brandonli.mcav.utils;
 
-import java.io.IOException;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Preconditions;
 import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.function.Function;
-import me.brandonli.mcav.json.ytdlp.YTDLPParser;
-import me.brandonli.mcav.json.ytdlp.format.URLParseDump;
+import java.util.Locale;
+import java.util.Set;
+import me.brandonli.mcav.MCAVException;
+import me.brandonli.mcav.json.ytdlp.YtdlpParser;
+import me.brandonli.mcav.json.ytdlp.format.UrlParseDump;
 import me.brandonli.mcav.media.source.Source;
 import me.brandonli.mcav.media.source.file.FileSource;
 import me.brandonli.mcav.media.source.uri.UriSource;
-import me.brandonli.mcav.utils.immutable.Pair;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Utility class providing helper methods for working with resource sources.
+ * Helpers for classifying strings and sources: whether a string is a path or a URL, whether a URL points at a
+ * media file, and whether a source is an animated GIF.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class SourceUtils {
 
-  private SourceUtils() {
-    throw new UnsupportedOperationException("Utility class cannot be instantiated");
-  }
+  private static final String RAW_NULL_MESSAGE = "Raw must not be null!";
 
-  private static final List<Pair<Function<String, Boolean>, Class<? extends Source>>> SOURCE_CONSTRUCTORS = List.of(
-    Pair.pair(SourceUtils::isPath, FileSource.class),
-    Pair.pair(SourceUtils::isUri, FileSource.class)
+  private static final String GIF_EXTENSION = "gif";
+
+  private static final char UNIX_SEPARATOR = '/';
+  private static final char WINDOWS_SEPARATOR = '\\';
+
+  private static final char EXTENSION_SEPARATOR = '.';
+
+  private static final Set<String> MEDIA_EXTENSIONS = Set.of(
+    "mp4",
+    "m4v",
+    "mkv",
+    "webm",
+    "mov",
+    "avi",
+    "wmv",
+    "asf",
+    "flv",
+    "f4v",
+    "ts",
+    "mts",
+    "m2ts",
+    "mpg",
+    "mpeg",
+    "m2v",
+    "vob",
+    "mxf",
+    "ogv",
+    "3gp",
+    "3g2",
+    "m3u8",
+    "mpd",
+    "ogg",
+    "oga",
+    "mka",
+    "weba",
+    "mp3",
+    "m4a",
+    "aac",
+    "ac3",
+    "wav",
+    "aif",
+    "aiff",
+    "flac",
+    "opus",
+    "wma",
+    "amr",
+    GIF_EXTENSION,
+    "png",
+    "apng",
+    "jpg",
+    "jpeg",
+    "bmp",
+    "webp",
+    "avif",
+    "tif",
+    "tiff"
   );
 
-  /**
-   * Checks if the provided source is a GIF image.
-   *
-   * @param source the source to check
-   * @return true if the source is a GIF image, false otherwise
-   */
-  public static boolean isImageGif(final Source source) {
-    if (source instanceof final FileSource fileSource) {
-      final Path path = fileSource.getPath();
-      final String rawPath = path.toString();
-      final String lower = rawPath.toLowerCase();
-      return lower.endsWith(".gif");
-    } else if (source instanceof final UriSource uriSource) {
-      final URI uri = uriSource.getUri();
-      final String rawPath = uri.toString();
-      final String lower = rawPath.toLowerCase();
-      return lower.endsWith(".gif");
-    }
-    return false;
+  private static final Set<String> NETWORK_SCHEMES = Set.of("http", "https", "rtsp");
+
+  private SourceUtils() {
+    final String message = "Utility class cannot be instantiated!";
+    throw new UnsupportedOperationException(message);
   }
 
   /**
-   * Determines whether the provided string is a valid URI with both a scheme and a host.
+   * Returns whether a source points at a GIF, judging by the file extension of its path or URL.
    *
-   * @param raw the string to evaluate as a URI
-   * @return true if the given string represents a valid URI with a scheme and a host, false otherwise
+   * @param source the source
+   * @return true if the path or URL ends with {@code .gif}
+   * @throws NullPointerException if {@code source} is null
+   * @since 1.0.0
+   */
+  public static boolean isImageGif(final Source source) {
+    Preconditions.checkNotNull(source, "Source must not be null!");
+
+    final String resource;
+    if (source instanceof final FileSource fileSource) {
+      final Path path = fileSource.getPath();
+      resource = path.toString();
+    } else if (source instanceof final UriSource uriSource) {
+      final URI uri = uriSource.getUri();
+      resource = uri.getPath();
+    } else {
+      return false;
+    }
+
+    if (resource == null) {
+      return false;
+    }
+
+    final String extension = getExtension(resource);
+    return GIF_EXTENSION.equals(extension);
+  }
+
+  /**
+   * Returns whether a string is an {@code http}, {@code https} or {@code rtsp} URL with a host, the scheme in any case,
+   * such as {@code https://example.com/a.mp4}.
+   *
+   * @param raw the string
+   * @return true if the string is such a URL
+   * @throws NullPointerException if {@code raw} is null
+   * @since 1.0.0
    */
   public static boolean isUri(final String raw) {
+    Preconditions.checkNotNull(raw, RAW_NULL_MESSAGE);
+
     try {
       final URI uri = URI.create(raw);
-      return uri.getScheme() != null && uri.getHost() != null;
-    } catch (final Exception e) {
+      final String scheme = uri.getScheme();
+      final String host = uri.getHost();
+      return scheme != null && host != null && NETWORK_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT));
+    } catch (final IllegalArgumentException exception) {
       return false;
     }
   }
 
   /**
-   * Determines if a given URL represents a direct video file based on its format.
-   * This method checks if the URL contains a valid path with a file extension.
+   * Returns whether a URL points directly at a media file, judging by a well-known media extension at the end of
+   * its path. URLs of web pages such as YouTube videos are not direct and have to be resolved with yt-dlp.
    *
-   * @param url the URL string to check. It should be a valid URI string.
-   * @return true if the URL corresponds to a direct video file, false otherwise
+   * <p>Unlike the other methods of this class, this one accepts null, because it is typically asked about an optional
+   * URL, such as one a source may or may not have. Null, empty, and malformed URLs are never direct.
+   *
+   * @param url the URL, or null
+   * @return true if the path of the URL ends with a media extension, false for null, empty, or malformed URLs
+   * @since 1.0.0
    */
-  public static boolean isDirectVideo(final String url) {
+  public static boolean isDirectMedia(final @Nullable String url) {
     if (url == null || url.isEmpty()) {
       return false;
     }
+
     try {
       final URI uri = URI.create(url);
       final String path = uri.getPath();
       if (path == null || path.isEmpty()) {
         return false;
       }
-      final int lastSlashIndex = path.lastIndexOf('/');
-      final int lastDotIndex = path.lastIndexOf('.');
-      return lastDotIndex > lastSlashIndex && lastDotIndex < path.length() - 1;
-    } catch (final Exception e) {
+
+      final String extension = getExtension(path);
+      return extension != null && MEDIA_EXTENSIONS.contains(extension);
+    } catch (final IllegalArgumentException exception) {
       return false;
     }
   }
 
   /**
-   * Determines if a given raw string represents a valid file path on the system.
+   * Returns whether a string is the path of an existing regular file; a directory, a device or a pipe is not.
    *
-   * @param raw the string to be validated as a path
-   * @return {@code true} if the string is a valid path and the file or directory exists, {@code false} otherwise
+   * @param raw the string
+   * @return true if the string is the path of an existing regular file
+   * @throws NullPointerException if {@code raw} is null
+   * @since 1.0.0
    */
   public static boolean isPath(final String raw) {
+    Preconditions.checkNotNull(raw, RAW_NULL_MESSAGE);
+
     try {
       final Path path = Path.of(raw);
-      return Files.exists(path);
-    } catch (final Exception e) {
+      return Files.isRegularFile(path);
+    } catch (final InvalidPathException exception) {
       return false;
     }
   }
 
   /**
-   * Returns the source class for a given resource string.
-   * @param resource the resource string to check
-   * @return the class of the source if it matches any known source type, or null if no match is found
-   */
-  public static @Nullable Class<?> getSource(final String resource) {
-    for (final Pair<Function<String, Boolean>, Class<? extends Source>> pair : SOURCE_CONSTRUCTORS) {
-      final Function<String, Boolean> function = pair.getFirst();
-      final boolean result = function.apply(resource);
-      if (!result) {
-        continue;
-      }
-      return pair.getSecond();
-    }
-    return null;
-  }
-
-  /**
-   * Checks if the provided URL is a dynamic stream (live stream).
+   * Asks yt-dlp whether a URL is a live stream. This runs yt-dlp and may take a few seconds.
    *
-   * @param url the URL to check
-   * @return true if the URL is a dynamic stream, false otherwise
+   * @param url the URL of a web page or stream
+   * @return true if yt-dlp reports the URL as live, false if it does not or if yt-dlp fails
+   * @throws IllegalStateException if the library is still preparing yt-dlp in the background, so the answer is not
+   *                               known yet
+   * @throws NullPointerException  if {@code url} is null
+   * @since 1.0.0
    */
-  public static boolean isDynamicStream(final String url) {
+  public static boolean isLiveStream(final String url) {
+    Preconditions.checkNotNull(url, "URL must not be null!");
+
+    final YtdlpParser parser = YtdlpParser.simple();
+    return isLiveStream(url, parser);
+  }
+
+  @VisibleForTesting
+  static boolean isLiveStream(final String url, final YtdlpParser parser) {
     try {
-      final YTDLPParser parser = YTDLPParser.simple();
-      final UriSource source = UriSource.uri(URI.create(url));
-      final URLParseDump dump = parser.parse(source);
-      return dump.is_live;
-    } catch (final IOException e) {
+      final URI uri = URI.create(url);
+      final UriSource source = UriSource.uri(uri);
+      final UrlParseDump dump = parser.parse(source);
+      return dump.isLive();
+    } catch (final MCAVException | IllegalArgumentException exception) {
       return false;
     }
+  }
+
+  private static @Nullable String getExtension(final String path) {
+    final int lastSlash = path.lastIndexOf(UNIX_SEPARATOR);
+    final int lastBackslash = path.lastIndexOf(WINDOWS_SEPARATOR);
+    final int lastSeparator = Math.max(lastSlash, lastBackslash);
+    final int lastDot = path.lastIndexOf(EXTENSION_SEPARATOR);
+    final int lastIndex = path.length() - 1;
+    final boolean hasExtension = lastDot > lastSeparator && lastDot < lastIndex;
+    if (!hasExtension) {
+      return null;
+    }
+
+    final String extension = path.substring(lastDot + 1);
+    return extension.toLowerCase(Locale.ROOT);
   }
 }

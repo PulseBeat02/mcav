@@ -18,32 +18,66 @@
 package me.brandonli.mcav.media.source.frame;
 
 import java.awt.image.BufferedImage;
+import java.awt.image.WritableRaster;
 
 /**
- * An interface for supplying image data as a {@link BufferedImage}.
+ * Supplies frames as Java images to a {@link FrameSource}. Called once per frame on the player thread.
+ *
+ * <p>Images of type {@link BufferedImage#TYPE_INT_ARGB} or {@link BufferedImage#TYPE_INT_RGB} are the fastest to
+ * supply, because they already store packed ARGB pixels, which are copied out row by row. Every other type is converted
+ * pixel by pixel.
+ *
+ * <p>Implementations are called from the player thread only and need not be thread-safe.
+ *
+ * @since 1.0.0
  */
 @FunctionalInterface
 public interface ImageSupplier {
   /**
-   * Supplies a {@link BufferedImage} representing the image data.
+   * Returns the next frame.
    *
-   * @return a {@link BufferedImage} representing the image data
+   * @return a non-null frame matching the source dimensions, stable until its pixels have been copied
+   * @since 1.0.0
    */
   BufferedImage getImage();
 
   /**
-   * Converts this {@link ImageSupplier} to a {@link SampleSupplier} that provides pixel data.
+   * Adapts this supplier to supply packed ARGB pixels.
    *
-   * @return a {@link SampleSupplier} that provides pixel data from the image
+   * @return a sample supplier that copies the pixels of every image into a new array
+   * @since 1.0.0
    */
   default SampleSupplier toSampleSupplier() {
-    return () -> {
-      final BufferedImage image = this.getImage();
-      final int width = image.getWidth();
-      final int height = image.getHeight();
-      final int[] pixels = new int[width * height];
+    return this::readImageArgb;
+  }
+
+  private int[] readImageArgb() {
+    final BufferedImage image = this.getImage();
+    return this.readArgb(image);
+  }
+
+  // Same pixels as getRGB; packed rows copy in bulk through the raster, which keeps sub-images and acceleration.
+  private int[] readArgb(final BufferedImage image) {
+    final int width = image.getWidth();
+    final int height = image.getHeight();
+    final int[] pixels = new int[width * height];
+    final int type = image.getType();
+    final boolean packed = type == BufferedImage.TYPE_INT_ARGB || type == BufferedImage.TYPE_INT_RGB;
+    if (!packed) {
       image.getRGB(0, 0, width, height, pixels, 0, width);
       return pixels;
-    };
+    }
+
+    final WritableRaster raster = image.getRaster();
+    raster.getDataElements(0, 0, width, height, pixels);
+
+    if (type == BufferedImage.TYPE_INT_RGB) {
+      final int opaqueAlpha = 0xFF << 24;
+      for (int index = 0; index < pixels.length; index++) {
+        pixels[index] |= opaqueAlpha;
+      }
+    }
+
+    return pixels;
   }
 }

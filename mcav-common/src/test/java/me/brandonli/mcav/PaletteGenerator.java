@@ -17,46 +17,38 @@
  */
 package me.brandonli.mcav;
 
-import com.google.common.reflect.TypeToken;
-import com.google.gson.Gson;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.Reader;
-import java.lang.reflect.Type;
-import java.util.List;
+import java.io.IOException;
 import javax.imageio.ImageIO;
-import me.brandonli.mcav.json.GsonProvider;
-import me.brandonli.mcav.utils.IOUtils;
+import me.brandonli.mcav.media.player.pipeline.filter.video.dither.palette.MapPaletteLoader;
 
 public final class PaletteGenerator {
 
-  private static final String INPUT = "palette.json";
-  private static final String OUTPUT = "palette.png";
+  private static final String OUTPUT_FILE_NAME = "palette.png";
 
-  public static void main(final String[] args) throws Exception {
-    final Type t = new TypeToken<List<List<Integer>>>() {}.getType();
-    final Gson gson = GsonProvider.getSimple();
-    final List<List<Integer>> colors;
-    try (final Reader reader = IOUtils.getResourceAsStreamReader(INPUT)) {
-      colors = gson.fromJson(reader, t);
-      if (colors == null) {
-        throw new AssertionError("Invalid palette data");
-      }
+  private static final String IMAGE_FORMAT = "png";
+
+  private static final int GRID_SIDE = 16;
+  private static final int COLOR_LIMIT = GRID_SIDE * GRID_SIDE;
+
+  private PaletteGenerator() {
+    final String message = "Utility class cannot be instantiated!";
+    throw new UnsupportedOperationException(message);
+  }
+
+  static void main() throws IOException {
+    final int[] colors = MapPaletteLoader.getColors();
+    final int count = Math.min(colors.length, COLOR_LIMIT);
+    final BufferedImage image = new BufferedImage(GRID_SIDE, GRID_SIDE, BufferedImage.TYPE_INT_ARGB);
+    for (int index = 0; index < count; index++) {
+      final int column = index % GRID_SIDE;
+      final int row = index / GRID_SIDE;
+      final int color = colors[index];
+      image.setRGB(column, row, color);
     }
 
-    final BufferedImage img = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-    for (int i = 0; i < 256; i++) {
-      final List<Integer> c = colors.get(i);
-      final int r = c.get(0);
-      final int g = c.get(1);
-      final int b = c.get(2);
-      final int x = i & 15;
-      final int y = i >> 4;
-      final int argb = (0xFF << 24) | (r << 16) | (g << 8) | b;
-      img.setRGB(x, y, argb);
-    }
-
-    final File file = new File(OUTPUT);
-    ImageIO.write(img, "png", file);
+    final File file = new File(OUTPUT_FILE_NAME);
+    ImageIO.write(image, IMAGE_FORMAT, file);
   }
 }

@@ -17,36 +17,41 @@
  */
 package me.brandonli.mcav.media.player.pipeline.builder;
 
-import java.nio.ByteBuffer;
-import me.brandonli.mcav.media.image.ImageBuffer;
-import me.brandonli.mcav.media.player.metadata.OriginalAudioMetadata;
-import me.brandonli.mcav.media.player.metadata.OriginalVideoMetadata;
-import me.brandonli.mcav.media.player.pipeline.filter.audio.AudioFilter;
-import me.brandonli.mcav.media.player.pipeline.filter.video.VideoFilter;
-import me.brandonli.mcav.media.player.pipeline.step.AudioPipelineStep;
-import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
-
 /**
- * A utility interface for creating pipeline builders for different data processing contexts.
+ * Entry point for building pipelines. Filters run in the order they are added.
+ *
+ * {@snippet :
+ * VideoPipelineStep createPipeline(final VideoFilter resize, final VideoFilter dither, final VideoFilter display) {
+ *   final VideoPipelineStepBuilder builder = PipelineBuilder.video();
+ *   builder.then(resize);
+ *   builder.then(dither);
+ *   builder.then(display);
+ *   return builder.build();
+ * }
+ * }
+ *
+ * <p>Builders are not thread-safe; use one per thread.
+ *
+ * @since 1.0.0
  */
 public interface PipelineBuilder {
   /**
-   * Creates a pipeline step builder specifically designed for constructing audio processing pipelines.
+   * Starts an audio pipeline.
    *
-   * @return an instance of {@link AbstractPipelineStepBuilder} configured for audio processing, allowing
-   * chaining of {@link AudioFilter}s to build a custom {@link AudioPipelineStep}.
+   * @return a new builder
+   * @since 1.0.0
    */
-  static AbstractPipelineStepBuilder<ByteBuffer, OriginalAudioMetadata, AudioFilter, AudioPipelineStep> audio() {
-    return new AudioPipelineStepBuilderImpl();
+  static AudioPipelineStepBuilder audio() {
+    return new DefaultAudioPipelineStepBuilder();
   }
 
   /**
-   * Creates and returns a builder for constructing a video processing pipeline.
+   * Starts a video pipeline.
    *
-   * @return a new instance of a video pipeline step builder for configuring and creating
-   * a video processing pipeline.
+   * @return a new builder
+   * @since 1.0.0
    */
-  static AbstractPipelineStepBuilder<ImageBuffer, OriginalVideoMetadata, VideoFilter, VideoPipelineStep> video() {
-    return new VideoPipelineStepBuilderImpl();
+  static VideoPipelineStepBuilder video() {
+    return new DefaultVideoPipelineStepBuilder();
   }
 }

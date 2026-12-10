@@ -36,32 +36,60 @@ package me.brandonli.mcav.capability.installer.vlc.discovery;
  * Copyright 2009-2025 Caprica Software Limited.
  */
 
-import uk.co.caprica.vlcj.binding.lib.LibC;
-import uk.co.caprica.vlcj.binding.support.runtime.RuntimeUtil;
+import java.nio.file.Path;
+import java.util.List;
+import me.brandonli.mcav.utils.os.Os;
+import me.brandonli.mcav.utils.os.OsUtils;
 
 /**
- * Default implementation of a native discovery strategy that searches directories on the Windows operating system.
+ * Finds {@code libvlc.dll} and {@code libvlccore.dll} in the installation directory of VLC on Windows and the other
+ * directories vlcj knows about.
+ *
+ * <p>Instances hold no mutable state, but discovery sets environment variables of the process, so run one discovery at
+ * a time.
+ *
+ * @since 1.0.0
  */
-public class WindowsNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
+public final class WindowsNativeDiscoveryStrategy extends DirectoryProviderDiscoveryStrategy {
 
   private static final String[] FILENAME_PATTERNS = new String[] { "libvlc\\.dll", "libvlccore\\.dll" };
+  private static final List<Path> PLUGIN_DIRECTORIES = List.of(Path.of("plugins"), Path.of("vlc", "plugins"));
 
-  private static final String[] PLUGIN_PATH_FORMATS = new String[] { "%s\\plugins", "%s\\vlc\\plugins" };
+  private final Os operatingSystem;
 
   /**
-   * Creates a new discovery strategy that searches for VLC native libraries in the Windows operating system.
+   * Creates a strategy that searches vlcj's directories and publishes the plugin path with {@code _putenv}.
+   *
+   * @since 1.0.0
    */
   public WindowsNativeDiscoveryStrategy() {
-    super(FILENAME_PATTERNS, PLUGIN_PATH_FORMATS);
+    final EnvironmentSetter windowsSetter = createNativeSetter();
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, windowsSetter);
+    this.operatingSystem = OsUtils.getOs();
   }
 
+  WindowsNativeDiscoveryStrategy(
+    final List<SearchProvider> searchProviders,
+    final EnvironmentSetter environmentSetter,
+    final Os operatingSystem
+  ) {
+    super(FILENAME_PATTERNS, PLUGIN_DIRECTORIES, searchProviders, environmentSetter);
+    this.operatingSystem = operatingSystem;
+  }
+
+  static EnvironmentSetter createNativeSetter() {
+    final EnvironmentVariables variables = EnvironmentVariables.create();
+    return variables::setWindowsVariable;
+  }
+
+  /**
+   * Returns whether the running operating system is Windows.
+   *
+   * @return true on Windows
+   * @since 1.0.0
+   */
   @Override
   public boolean supported() {
-    return RuntimeUtil.isWindows();
-  }
-
-  @Override
-  protected boolean setPluginPath(final String pluginPath) {
-    return LibC.INSTANCE._putenv(String.format("%s=%s", PLUGIN_ENV_NAME, pluginPath)) == 0;
+    return this.operatingSystem == Os.WINDOWS;
   }
 }

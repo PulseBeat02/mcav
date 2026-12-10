@@ -17,37 +17,57 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video;
 
+import com.google.common.base.Preconditions;
 import org.bytedeco.opencv.global.opencv_imgproc;
 import org.bytedeco.opencv.opencv_core.Mat;
 
 /**
- * A video filter that applies a thresholding operation to the video frames.
+ * Applies a fixed threshold independently to every channel of every frame. To obtain black and white with
+ * {@link opencv_imgproc#THRESH_BINARY}, use {@link GrayscaleFilter} first; thresholding color channels directly
+ * can retain combinations of saturated colors.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class ThresholdFilter extends MatVideoFilter {
+public final class ThresholdFilter extends MatVideoFilter {
 
-  private final double thresh;
-  private final double maxVal;
+  private static final double CHANNEL_MAXIMUM = 255.0;
+
+  private final double threshold;
+  private final double maximumValue;
   private final int type;
 
   /**
-   * Constructs a new ThresholdFilter with the specified threshold, maximum value, and type.
+   * Creates a new threshold filter.
    *
-   * @param thresh  the threshold value to use for the filter.
-   * @param maxVal  the maximum value to use for the filter.
-   * @param type    the type of thresholding to apply (e.g., THRESH_BINARY, THRESH_BINARY_INV).
+   * @param threshold    the threshold value, from 0 to 255
+   * @param maximumValue the value assigned to channels that pass the threshold, from 0 to 255
+   * @param type         a fixed threshold mode from {@link opencv_imgproc}; automatic Otsu and triangle modes
+   *                     require a single-channel input and are not suitable for this three-channel BGR filter
+   * @throws IllegalArgumentException if the threshold or maximum is outside 0 through 255 or is NaN
+   * @since 1.0.0
    */
-  public ThresholdFilter(final double thresh, final double maxVal, final int type) {
-    this.thresh = thresh;
-    this.maxVal = maxVal;
+  public ThresholdFilter(final double threshold, final double maximumValue, final int type) {
+    Preconditions.checkArgument(threshold >= 0 && threshold <= CHANNEL_MAXIMUM, "Threshold must be between 0 and 255 inclusive!");
+    Preconditions.checkArgument(maximumValue >= 0 && maximumValue <= CHANNEL_MAXIMUM, "Max value must be between 0 and 255 inclusive!");
+
+    this.threshold = threshold;
+    this.maximumValue = maximumValue;
     this.type = type;
   }
 
   /**
-   * {@inheritDoc}
+   * Applies the threshold to every channel of the frame in place.
+   *
+   * @param matrix the 8-bit BGR matrix of the frame
+   * @return true, because the frame may have changed
+   * @since 1.0.0
    */
   @Override
-  boolean modifyMat(final Mat mat) {
-    opencv_imgproc.threshold(mat, mat, this.thresh, this.maxVal, this.type);
+  protected boolean modifyMat(final Mat matrix) {
+    opencv_imgproc.threshold(matrix, matrix, this.threshold, this.maximumValue, this.type);
+
     return true;
   }
 }

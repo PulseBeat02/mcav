@@ -17,42 +17,93 @@
  */
 package me.brandonli.mcav.browser;
 
-import java.util.concurrent.CompletableFuture;
+import static java.util.Objects.requireNonNull;
+
+import com.google.common.annotations.VisibleForTesting;
+import java.nio.file.Path;
 import me.brandonli.mcav.module.MCAVModule;
 
 /**
- * The entry point for the browser module. Contains start and shutdown methods for browser services.
+ * The browser module. Install it with {@code MCAV.api().install(BrowserModule.class)} before creating a
+ * {@link BrowserPlayer}.
+ *
+ * <p>Starting the module prepares nothing: the CEF build for this machine is downloaded when the first browser starts,
+ * so servers that never show a web page never download it. Stopping the module ends the helper process of every
+ * browser that is still running, so disabling a plugin leaves no browser process behind, and a later start of the
+ * module can start browsers again. Starting it also removes the folders of browser sessions that a killed server
+ * left in the temporary folder.
+ *
+ * <p>This class is thread-safe: {@link #start()} and {@link #stop()} may be called from any thread.
+ *
+ * {@snippet :
+ * final MCAVApi api = MCAV.api();
+ * api.install(BrowserModule.class);
+ * }
+ *
+ * @since 1.0.0
  */
 public final class BrowserModule implements MCAVModule {
 
-  BrowserModule() {
-    // no-op
-  }
+  private static final String TEMPORARY_DIRECTORY_PROPERTY = "java.io.tmpdir";
+
+  private static final String MODULE_NAME = "browser";
 
   /**
-   * {@inheritDoc}
+   * Creates the module. The module loader creates it for you.
+   *
+   * @since 1.0.0
+   */
+  public BrowserModule() {}
+
+  /**
+   * Lets browsers start again after {@link #stop()}, and removes the folders of browser sessions whose server ended
+   * without releasing them; the browser itself is installed by the first browser that starts.
+   *
+   * @since 1.0.0
    */
   @Override
   public void start() {
-    final CompletableFuture<Void> first = CompletableFuture.runAsync(ChromeDriverServiceProvider::init);
-    // final CompletableFuture<Void> second = CompletableFuture.runAsync(PlaywrightServiceProvider::init);
-    CompletableFuture.allOf(first).join();
+    final Path temporary = Path.of(requireNonNull(System.getProperty(TEMPORARY_DIRECTORY_PROPERTY))); // checker framework
+    this.start(temporary);
+  }
+
+  // Starts the module as start() does, with the folders of sessions in another temporary folder.
+  @VisibleForTesting
+  void start(final Path temporary) {
+    HelperProcesses.open();
+    SessionFolders.ofThisServer().removeStale(temporary);
   }
 
   /**
-   * {@inheritDoc}
+   * Ends the helper process of every browser that is still running, and of every browser that is still starting, and
+   * lets no browser start until the module starts again.
+   *
+   * @since 1.0.0
    */
   @Override
   public void stop() {
-    PlaywrightServiceProvider.shutdown();
-    ChromeDriverServiceProvider.shutdown();
+    HelperProcesses.closeAll();
   }
 
   /**
-   * {@inheritDoc}
+   * Returns whether the browser can run on the operating system and processor of this machine, see
+   * {@link BrowserPlayer#isSupported()}.
+   *
+   * @return true if there is a CEF build for this machine
+   * @since 1.0.0
+   */
+  public boolean isSupported() {
+    return BrowserPlayer.isSupported();
+  }
+
+  /**
+   * Returns the name of the module.
+   *
+   * @return {@code browser}
+   * @since 1.0.0
    */
   @Override
   public String getModuleName() {
-    return "browser";
+    return MODULE_NAME;
   }
 }

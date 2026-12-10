@@ -20,23 +20,27 @@ package me.brandonli.mcav.json;
 import com.google.gson.Gson;
 
 /**
- * A provider for Gson instances.
- * <p>
- * This class provides a static method to get a simple Gson instance.
- * </p>
+ * Shares one thread-safe {@link Gson} instance across the library so that every module parses and writes JSON
+ * the same way.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
 public final class GsonProvider {
 
   private static final Gson GSON = new Gson();
 
   private GsonProvider() {
-    throw new UnsupportedOperationException("Utility class cannot be instantiated");
+    final String message = "Utility class cannot be instantiated!";
+    throw new UnsupportedOperationException(message);
   }
 
   /**
-   * Get a simple Gson instance.
+   * Returns the shared instance, configured with the Gson defaults.
    *
-   * @return a simple Gson instance
+   * @return the shared instance
+   * @since 1.0.0
    */
   public static Gson getSimple() {
     return GSON;

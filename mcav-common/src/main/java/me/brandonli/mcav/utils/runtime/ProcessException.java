@@ -18,23 +18,29 @@
 package me.brandonli.mcav.utils.runtime;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import me.brandonli.mcav.MCAVException;
 
 /**
- * Represents an exception that occurs during a specific process execution.
- * This class serves as a specialized extension of the {@link AssertionError}
- * to capture and handle errors during runtime processes.
+ * Thrown when an external program fails: it cannot be started, it exits with a non-zero exit code, it does not finish
+ * in time, waiting for it is interrupted, or its output cannot be read.
+ *
+ * <p>This is an {@link MCAVException}: the failure belongs to the external program and its input, such as a
+ * source FFmpeg cannot decode, not to the state of the caller or to an unsupported operation. It is unchecked so that
+ * callers who cannot handle a failing program need no {@code throws} clause, while callers who can, for example by
+ * skipping the source, catch it explicitly.
+ *
+ * @since 1.0.0
  */
-public class ProcessException extends AssertionError {
+public final class ProcessException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = -9183271875521286701L;
 
-  ProcessException(final @Nullable String message) {
+  ProcessException(final String message) {
     super(message);
   }
 
-  ProcessException(final @Nullable String message, final @Nullable Throwable cause) {
+  ProcessException(final String message, final Throwable cause) {
     super(message, cause);
   }
 }

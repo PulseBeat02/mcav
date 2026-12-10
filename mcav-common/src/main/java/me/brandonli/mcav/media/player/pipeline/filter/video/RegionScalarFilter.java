@@ -17,49 +17,73 @@
  */
 package me.brandonli.mcav.media.player.pipeline.filter.video;
 
-import org.bytedeco.opencv.global.opencv_core;
+import com.google.common.base.Preconditions;
+import me.brandonli.mcav.utils.opencv.ImageUtils;
 import org.bytedeco.opencv.opencv_core.Mat;
+import org.bytedeco.opencv.opencv_core.Rect;
+import org.bytedeco.opencv.opencv_core.Scalar;
 
 /**
- * A video filter that modifies a specified rectangular region of a video frame to a given scalar value.
+ * Fills a rectangle of every frame with a solid color. Parts of the rectangle that extend past the edge of the
+ * frame are ignored.
+ *
+ * <p>This class is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class RegionScalarFilter extends MatVideoFilter {
+public final class RegionScalarFilter extends MatVideoFilter {
 
-  private final int x;
-  private final int y;
+  private final int left;
+  private final int top;
   private final int width;
   private final int height;
-  private final Mat scalar;
+  private final Scalar color;
 
   /**
-   * Constructs a RegionScalarFilter with the specified region and scalar value.
+   * Creates a new region fill filter.
    *
-   * @param x           the x-coordinate of the top-left corner of the region
-   * @param y           the y-coordinate of the top-left corner of the region
-   * @param width       the width of the region
-   * @param height      the height of the region
-   * @param scalarValue an array representing the scalar value to set in the region (should be of length 3 for RGB)
+   * @param left   the x coordinate of the top left corner
+   * @param top    the y coordinate of the top left corner
+   * @param width  the width of the rectangle, which must be positive
+   * @param height the height of the rectangle, which must be positive
+   * @param color  the blue, green, and red components of the color, normally 0 to 255; the non-null array is copied
+   * @throws IllegalArgumentException if the origin is negative or either size is not positive
+   * @throws NullPointerException     if {@code color} is null
+   * @since 1.0.0
    */
-  public RegionScalarFilter(final int x, final int y, final int width, final int height, final double[] scalarValue) {
-    this.x = x;
-    this.y = y;
+  public RegionScalarFilter(final int left, final int top, final int width, final int height, final double[] color) {
+    Preconditions.checkArgument(left >= 0 && top >= 0, "Region origin must not be negative!");
+    Preconditions.checkArgument(width > 0 && height > 0, "Region size must be positive!");
+
+    this.left = left;
+    this.top = top;
     this.width = width;
     this.height = height;
-    this.scalar = new Mat(1, 3, opencv_core.CV_8U);
-    final byte[] byteValues = new byte[scalarValue.length];
-    for (int i = 0; i < scalarValue.length; i++) {
-      byteValues[i] = (byte) scalarValue[i];
-    }
-    this.scalar.data().put(byteValues);
+    this.color = ImageUtils.toScalar(color);
   }
 
   /**
-   * {@inheritDoc}
+   * Fills the part of the rectangle that lies inside the frame with the color, in place.
+   *
+   * @param matrix the 8-bit BGR matrix of the frame
+   * @return true if part of the rectangle was filled, false if the rectangle lies outside of the frame and the frame
+   *     was left untouched
+   * @since 1.0.0
    */
   @Override
-  boolean modifyMat(final Mat mat) {
-    final Mat submat = mat.adjustROI(this.x, this.y, this.width, this.height);
-    submat.setTo(this.scalar);
+  protected boolean modifyMat(final Mat matrix) {
+    final int frameWidth = matrix.cols();
+    final int frameHeight = matrix.rows();
+    final int clampedWidth = Math.min(this.width, frameWidth - this.left);
+    final int clampedHeight = Math.min(this.height, frameHeight - this.top);
+    if (clampedWidth <= 0 || clampedHeight <= 0) {
+      return false;
+    }
+
+    try (final Rect bounds = new Rect(this.left, this.top, clampedWidth, clampedHeight); final Mat region = new Mat(matrix, bounds)) {
+      region.put(this.color);
+    }
+
     return true;
   }
 }

@@ -18,17 +18,23 @@
 package me.brandonli.mcav;
 
 import java.io.Serial;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * An exception thrown when the MCAV library fails to load.
+ * Thrown when the library cannot be installed, or when it is used before it was installed. The failure is
+ * recoverable: a failed installation can be retried, so this is an unchecked exception rather than an error.
+ *
+ * @since 1.0.0
  */
-public class MCAVLoadingException extends AssertionError {
+public final class MCAVLoadingException extends MCAVException {
 
   @Serial
   private static final long serialVersionUID = 5512824472714665790L;
 
-  MCAVLoadingException(final @Nullable String message) {
+  MCAVLoadingException(final String message) {
     super(message);
+  }
+
+  MCAVLoadingException(final String message, final Throwable cause) {
+    super(message, cause);
   }
 }

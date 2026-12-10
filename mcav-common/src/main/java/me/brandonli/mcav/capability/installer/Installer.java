@@ -17,26 +17,62 @@
  */
 package me.brandonli.mcav.capability.installer;
 
-import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
+import me.brandonli.mcav.utils.http.DownloadException;
 
 /**
- * Represents an installer for a binary.
+ * Downloads and installs an external program the library depends on, such as VLC or yt-dlp.
+ *
+ * <p>Installers are idempotent: once a program is installed, calling {@link #download(FileMode)} again returns the
+ * existing installation immediately. Installations live in the cache folder of the library and are remembered in
+ * a small configuration file, so they survive restarts.
+ *
+ * <p>Implementations in this library serialize the downloads of each installer, see {@link AbstractInstaller}.
+ *
+ * @since 1.0.0
  */
 public interface Installer {
   /**
-   * Downloads the binary into the specified directory with the file name.
+   * Installs the program, or returns the existing installation if it was installed before. This method blocks
+   * while the program is downloaded, which can take a while for large programs such as VLC.
    *
-   * @param chmod whether chmod 777 should be applied (if not windows)
-   * @return the path of the download executable
-   * @throws IOException if an issue occurred during file creation, downloading, or renaming.
+   * @param mode {@link FileMode#EXECUTABLE} for programs that are run directly, which has no effect on Windows
+   * @return the installation path chosen by the implementation: an executable file or an extracted directory
+   * @throws InstallationException if the program cannot be installed on this platform, or its files cannot be written
+   * @throws DownloadException     if the download fails or its hash does not match
+   * @throws NullPointerException  if {@code mode} is null
+   * @since 1.0.0
    */
-  Path download(final boolean chmod) throws IOException;
+  Path download(final FileMode mode);
 
   /**
-   * Returns whether the operating system is *most likely* supported.
+   * Returns whether a download exists for the current platform. Unsupported platforms can still use the program if
+   * it is installed on the system by other means.
    *
-   * @return whether the current operating system is supported or not
+   * @return true if the program can be installed on this platform
+   * @since 1.0.0
    */
   boolean isSupported();
+
+  /**
+   * Looks for an installation made by an earlier run, without downloading anything or contacting any server. Use it
+   * to prefer an existing installation over {@link #isSupported()}, which may have to ask a web service for the
+   * download links. The default implementation finds nothing.
+   *
+   * @return the path of the existing installation, or empty if the program has not been installed
+   * @throws InstallationException if the installation folder cannot be searched
+   * @since 1.0.0
+   */
+  default Optional<Path> findInstallation() {
+    return Optional.empty();
+  }
+
+  /**
+   * Returns the path the program is installed to, whether or not it has been installed yet.
+   *
+   * @return the installation path
+   * @since 1.0.0
+   */
+  Path getPath();
 }

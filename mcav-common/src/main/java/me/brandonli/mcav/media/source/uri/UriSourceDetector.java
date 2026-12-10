@@ -17,39 +17,66 @@
  */
 package me.brandonli.mcav.media.source.uri;
 
+import com.google.common.base.Preconditions;
 import java.net.URI;
 import me.brandonli.mcav.media.source.SourceDetector;
 import me.brandonli.mcav.utils.SourceUtils;
 
 /**
- * A source detector that identifies if a given raw input is a URI source.
- * It implements the {@link SourceDetector} interface for {@link UriSource}.
+ * Detects {@code http}, {@code https} and {@code rtsp} URIs with a host, the scheme in any case.
+ *
+ * <p>This class is stateless and thread-safe.
+ *
+ * @since 1.0.0
  */
-public class UriSourceDetector implements SourceDetector<UriSource> {
+public final class UriSourceDetector implements SourceDetector<UriSource> {
+
+  private static final String RESOURCE_NULL_MESSAGE = "Resource must not be null!";
 
   /**
-   * Constructs a new {@link UriSourceDetector}.
+   * Creates a detector.
+   *
+   * @since 1.0.0
    */
-  public UriSourceDetector() {
-    // no-op
+  public UriSourceDetector() {}
+
+  /**
+   * Returns whether the string parses as an {@code http}, {@code https} or {@code rtsp} URI with a host.
+   *
+   * @param resource the string entered by a user
+   * @return true if {@link #createSource(String)} can create a source from it
+   * @throws NullPointerException if {@code resource} is null
+   * @since 1.0.0
+   */
+  @Override
+  public boolean isDetectedSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
+
+    return SourceUtils.isUri(resource);
   }
 
   /**
-   * {@inheritDoc}
+   * Creates a URI source for the URI the string holds.
+   *
+   * @param resource the string entered by a user
+   * @return the source
+   * @throws IllegalArgumentException if the string is not syntactically a URI
+   * @throws NullPointerException     if {@code resource} is null
+   * @since 1.0.0
    */
   @Override
-  public boolean isDetectedSource(final String raw) {
-    return SourceUtils.isUri(raw);
-  }
+  public UriSource createSource(final String resource) {
+    Preconditions.checkNotNull(resource, RESOURCE_NULL_MESSAGE);
 
-  @Override
-  public UriSource createSource(final String raw) {
-    final URI uri = URI.create(raw);
+    final URI uri = URI.create(resource);
     return UriSource.uri(uri);
   }
 
   /**
-   * {@inheritDoc}
+   * Returns {@link SourceDetector#NORMAL_PRIORITY}, so the device, FFmpeg and file detectors win when they accept the same string.
+   *
+   * @return the priority, higher wins
+   * @since 1.0.0
    */
   @Override
   public int getPriority() {

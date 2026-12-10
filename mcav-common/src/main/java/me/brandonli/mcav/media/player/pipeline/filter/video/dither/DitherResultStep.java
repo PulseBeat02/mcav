@@ -21,24 +21,35 @@ import me.brandonli.mcav.media.image.ImageBuffer;
 import me.brandonli.mcav.media.player.pipeline.filter.video.dither.algorithm.DitherAlgorithm;
 
 /**
- * Represents an interface used to handle the result of a dithering operation.
+ * A display that shows dithered frames, such as a wall of maps. Result steps receive the raw frame and the
+ * algorithm, so they can decide how to dither, for example in parallel or with a byte budget per frame.
+ *
+ * <p>Filters run on one render thread of their player, so an implementation needs to be thread-safe only when one
+ * instance serves several players.
+ *
+ * @since 1.0.0
  */
 public interface DitherResultStep {
   /**
-   * Processes the dithered video output and its associated metadata.
+   * Dithers and displays a frame. Called on the video render thread of the player for every frame.
    *
-   * @param samples  the {@link ImageBuffer} containing the original image samples
-   * @param algorithm the {@link DitherAlgorithm} used for dithering
+   * @param samples   the frame, which may be modified
+   * @param algorithm the dithering algorithm to use
+   * @since 1.0.0
    */
   void process(final ImageBuffer samples, final DitherAlgorithm algorithm);
 
   /**
-   * Starts the dithering result process.
+   * Prepares the display. Called once before the first frame.
+   *
+   * @since 1.0.0
    */
   void start();
 
   /**
-   * Releases any resources associated with this step.
+   * Removes the display and releases its resources. Called once after the last frame.
+   *
+   * @since 1.0.0
    */
   void release();
 }

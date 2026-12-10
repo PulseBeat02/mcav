@@ -17,42 +17,60 @@
  */
 package me.brandonli.mcav.media.source.device;
 
+import com.google.common.base.Preconditions;
 import me.brandonli.mcav.media.source.DynamicSource;
 
 /**
- * Represents a source that has a device ID.
+ * A camera or capture card, identified by its index; {@code 0} is usually the default webcam. Play device sources
+ * with {@link me.brandonli.mcav.media.player.multimedia.VideoPlayer#device()}.
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface DeviceSource extends DynamicSource {
   /**
-   * Retrieves the device id (integer) associated with this source.
+   * Creates a source for a capture device.
    *
-   * @return the device ID as an integer.
+   * @param deviceId the index of the device, starting at 0
+   * @return the source
+   * @throws IllegalArgumentException if {@code deviceId} is negative
+   * @since 1.0.0
+   */
+  static DeviceSource device(final int deviceId) {
+    Preconditions.checkArgument(deviceId >= 0, "Device index %s must not be negative!", deviceId);
+
+    return new DefaultDeviceSource(deviceId);
+  }
+
+  /**
+   * Returns the index of the device.
+   *
+   * @return the device index
+   * @since 1.0.0
    */
   int getDeviceId();
 
   /**
-   * {@inheritDoc}
+   * Returns the camera index of this device source as a string.
+   *
+   * @return the resource string
+   * @since 1.0.0
    */
   @Override
   default String getResource() {
-    return String.valueOf(this.getDeviceId());
+    final int deviceId = this.getDeviceId();
+    return String.valueOf(deviceId);
   }
 
   /**
-   * {@inheritDoc}
+   * Returns {@code device}, the name that log messages give device sources.
+   *
+   * @return the type name
+   * @since 1.0.0
    */
   @Override
   default String getName() {
     return "device";
-  }
-
-  /**
-   * Creates a new {@link DeviceSource} instance with the specified device ID.
-   *
-   * @param deviceId the device ID to associate with the source.
-   * @return a new instance of {@link DeviceSource}.
-   */
-  static DeviceSource device(final int deviceId) {
-    return new DeviceSourceImpl(deviceId);
   }
 }

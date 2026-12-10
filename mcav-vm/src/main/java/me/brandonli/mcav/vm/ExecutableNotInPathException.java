@@ -17,26 +17,60 @@
  */
 package me.brandonli.mcav.vm;
 
+import com.google.common.base.Preconditions;
 import java.io.Serial;
+import me.brandonli.mcav.utils.os.Arch;
+import me.brandonli.mcav.utils.os.Os;
+import me.brandonli.mcav.utils.os.Platform;
 
 /**
- * Exception thrown when an executable required by the library is not found in the system PATH.
+ * Thrown when a program that must be installed on the machine, such as QEMU, is not on the {@code PATH} or in one of
+ * the folders {@link ExecutableFinder} also searches, and MCAV cannot install it on this platform.
+ *
+ * <p>It is a {@link VmException}, so catching that handles it too.
+ *
+ * @since 1.0.0
  */
-public class ExecutableNotInPathException extends AssertionError {
+public final class ExecutableNotInPathException extends VmException {
 
   @Serial
-  private static final long serialVersionUID = 2760594791392402124L;
+  private static final long serialVersionUID = 4163726305184327011L;
+
+  private static final String EXECUTABLE_NULL_MESSAGE = "Executable must not be null!";
 
   /**
-   * Constructs a new exception with a detailed message indicating the missing executable.
+   * Creates an exception for a program that is not installed or not on the {@code PATH}.
    *
-   * @param executable the name of the executable that is not found in the PATH
+   * @param executable the name of the missing program
+   * @throws NullPointerException if the name is null
+   * @since 1.0.0
    */
   public ExecutableNotInPathException(final String executable) {
-    super(
-      "Executable %s is not in the system PATH. Please ensure it is installed and available in the PATH environment variable.".formatted(
-          executable
-        )
+    Preconditions.checkNotNull(executable, EXECUTABLE_NULL_MESSAGE);
+
+    final String message = "Program %s is not installed or not on the PATH!".formatted(executable);
+    super(message);
+  }
+
+  /**
+   * Creates an exception for a program that is not installed and that MCAV cannot install on this platform.
+   *
+   * @param executable the name of the missing program
+   * @param platform   the platform that MCAV has no packages of the program for
+   * @throws NullPointerException if an argument is null
+   * @since 1.0.0
+   */
+  public ExecutableNotInPathException(final String executable, final Platform platform) {
+    Preconditions.checkNotNull(executable, EXECUTABLE_NULL_MESSAGE);
+    Preconditions.checkNotNull(platform, "Platform must not be null!");
+
+    final Os os = platform.getOs();
+    final Arch architecture = platform.getArch();
+    final String message = "Program %s is not installed or not on the PATH, and on %s %s MCAV cannot install it!".formatted(
+      executable,
+      os,
+      architecture
     );
+    super(message);
   }
 }

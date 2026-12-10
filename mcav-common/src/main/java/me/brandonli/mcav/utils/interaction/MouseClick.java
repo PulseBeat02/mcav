@@ -18,27 +18,41 @@
 package me.brandonli.mcav.utils.interaction;
 
 /**
- * Enum representing different types of mouse click events.
+ * The kinds of mouse events that interactive players such as browsers, VNC sessions, and virtual machines accept.
+ *
+ * <p>This enum is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public enum MouseClick {
   /**
-   * Represents a left mouse click event.
+   * A click with the left button.
+   *
+   * @since 1.0.0
    */
   LEFT(0),
   /**
-   * Represents a right mouse click event.
+   * A click with the right button.
+   *
+   * @since 1.0.0
    */
   RIGHT(1),
   /**
-   * Represents a double mouse click event.
+   * A double click with the left button.
+   *
+   * @since 1.0.0
    */
   DOUBLE(2),
   /**
-   * Represents a mouse click event where the mouse button is held down.
+   * Pressing and holding the left button.
+   *
+   * @since 1.0.0
    */
   HOLD(3),
   /**
-   * Represents a mouse click event where the mouse button is released.
+   * Releasing the left button after {@link #HOLD}.
+   *
+   * @since 1.0.0
    */
   RELEASE(4);
 
@@ -49,9 +63,10 @@ public enum MouseClick {
   }
 
   /**
-   * Retrieves the unique identifier associated with this instance.
+   * Returns a small stable number for the event, useful for tables and protocols.
    *
-   * @return the unique identifier as an integer.
+   * @return the identifier
+   * @since 1.0.0
    */
   public int getId() {
     return this.id;

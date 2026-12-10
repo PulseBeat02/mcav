@@ -18,13 +18,64 @@
 package me.brandonli.mcav.capability;
 
 /**
- * Represents a capability of the library.
+ * An optional feature of the library that depends on an external program or on native libraries that not every
+ * system can load. Check availability with {@link me.brandonli.mcav.MCAVApi#hasCapability(Capability)} before using
+ * the feature, or wait for it with {@link me.brandonli.mcav.MCAVApi#whenCapabilityReady(Capability)}.
+ *
+ * <p>{@link #FFMPEG} and {@link #FACE_DETECTION} are decided while {@link me.brandonli.mcav.MCAVApi#install(Class[])}
+ * runs. {@link #VLC} and {@link #YT_DLP} are external programs that may have to be downloaded first, so they are
+ * prepared in the background after {@code install} returned.
+ *
+ * <p>This enum is immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public enum Capability {
-  /** VLC **/
-  VLC,
-  /** FFMPEG **/
-  FFMPEG,
-  /** YT-DLP **/
-  YT_DLP,
+  /**
+   * Playback through the VLC media player, which supports the widest range of formats and streams. Prepared in the
+   * background, because VLC may have to be downloaded first.
+   *
+   * @since 1.0.0
+   */
+  VLC("VLC"),
+
+  /**
+   * Playback through the bundled FFmpeg libraries. Successful core installation requires these natives to load.
+   *
+   * @since 1.0.0
+   */
+  FFMPEG("FFmpeg"),
+
+  /**
+   * Resolving stream URLs of websites such as YouTube through yt-dlp. Prepared in the background, because yt-dlp may
+   * have to be downloaded first.
+   *
+   * @since 1.0.0
+   */
+  YT_DLP("yt-dlp"),
+
+  /**
+   * Face detection with the object detection module of OpenCV. Its native libraries link OpenCV's GUI module, which
+   * needs GTK 2 on Linux. On 64-bit x86 and ARM Linux systems without GTK 2, MCAV installs it from pinned Debian
+   * packages into its cache; where that fails, the feature is missing.
+   *
+   * @since 1.0.0
+   */
+  FACE_DETECTION("Face detection");
+
+  private final String displayName;
+
+  Capability(final String displayName) {
+    this.displayName = displayName;
+  }
+
+  /**
+   * Returns the name of the capability as it is written in log and error messages, such as {@code yt-dlp}.
+   *
+   * @return the display name
+   * @since 1.0.0
+   */
+  public String getDisplayName() {
+    return this.displayName;
+  }
 }

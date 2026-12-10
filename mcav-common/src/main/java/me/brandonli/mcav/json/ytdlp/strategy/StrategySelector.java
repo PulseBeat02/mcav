@@ -17,56 +17,80 @@
  */
 package me.brandonli.mcav.json.ytdlp.strategy;
 
+import com.google.common.base.Preconditions;
 import me.brandonli.mcav.json.ytdlp.format.Format;
-import me.brandonli.mcav.json.ytdlp.format.URLParseDump;
+import me.brandonli.mcav.json.ytdlp.format.UrlParseDump;
 
 /**
- * StrategySelector is an interface that defines methods for selecting audio and video strategies
- * and sources based on a given URLParseDump.
- * <p>
- * Implementations of this interface can provide different strategies for selecting formats and
- * sources.
- * </p>
+ * Pairs an audio strategy with a video strategy, so both streams of a video can be selected together.
+ *
+ * {@snippet :
+ * final String address = "https://youtu.be/...";
+ * final URI page = URI.create(address);
+ * final UriSource source = UriSource.uri(page);
+ * final YtdlpParser parser = YtdlpParser.simple();
+ * final UrlParseDump dump = parser.parse(source);
+ * final StrategySelector selector = StrategySelector.of(FormatStrategy.BEST_QUALITY_AUDIO, FormatStrategy.BEST_QUALITY_VIDEO);
+ * final Format audio = selector.getAudioSource(dump);
+ * final Format video = selector.getVideoSource(dump);
+ * }
+ *
+ * <p>Implementations in this library are immutable and thread-safe.
+ *
+ * @since 1.0.0
  */
 public interface StrategySelector {
   /**
-   * Get the audio strategy.
+   * Creates a selector.
+   *
+   * @param audio the strategy for audio
+   * @param video the strategy for video
+   * @return the selector
+   * @throws NullPointerException if {@code audio} or {@code video} is null
+   * @since 1.0.0
+   */
+  static StrategySelector of(final FormatStrategy audio, final FormatStrategy video) {
+    Preconditions.checkNotNull(audio, "Audio strategy must not be null!");
+    Preconditions.checkNotNull(video, "Video strategy must not be null!");
+
+    return new DefaultStrategySelector(audio, video);
+  }
+
+  /**
+   * Selects the audio stream.
+   *
+   * @param dump the metadata yt-dlp produced
+   * @return the selected format object from the dump, borrowed rather than copied
+   * @throws NoMatchingFormatException if no stream matches the audio strategy
+   * @throws NullPointerException      if {@code dump} is null
+   * @since 1.0.0
+   */
+  Format getAudioSource(final UrlParseDump dump);
+
+  /**
+   * Selects the video stream.
+   *
+   * @param dump the metadata yt-dlp produced
+   * @return the selected format object from the dump, borrowed rather than copied
+   * @throws NoMatchingFormatException if no stream matches the video strategy
+   * @throws NullPointerException      if {@code dump} is null
+   * @since 1.0.0
+   */
+  Format getVideoSource(final UrlParseDump dump);
+
+  /**
+   * Returns the strategy used for audio.
    *
    * @return the audio strategy
+   * @since 1.0.0
    */
   FormatStrategy getAudioStrategy();
 
   /**
-   * Get the video strategy.
+   * Returns the strategy used for video.
    *
    * @return the video strategy
+   * @since 1.0.0
    */
   FormatStrategy getVideoStrategy();
-
-  /**
-   * Get the audio source from the given URLParseDump.
-   *
-   * @param dump the URLParseDump to parse
-   * @return the audio source format
-   */
-  Format getAudioSource(final URLParseDump dump);
-
-  /**
-   * Get the video source from the given URLParseDump.
-   *
-   * @param dump the URLParseDump to parse
-   * @return the video source format
-   */
-  Format getVideoSource(final URLParseDump dump);
-
-  /**
-   * Constructs a new StrategySelector with the given audio and video strategies.
-   *
-   * @param audio the audio strategy
-   * @param video the video strategy
-   * @return the new StrategySelector
-   */
-  static StrategySelector of(final FormatStrategy audio, final FormatStrategy video) {
-    return new StrategySelectorImpl(audio, video);
-  }
 }

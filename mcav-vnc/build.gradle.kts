@@ -1,42 +1,12 @@
 plugins {
-    id("maven-publish")
+    id("mcav.module")
+    id("mcav.publishing")
 }
 
 dependencies {
-    // project dependencies
-    api("com.shinyhut:vernacular:1.14")
+    api(libs.vernacular)
 
-    // provided
     compileOnlyApi(project(":mcav-common"))
-}
 
-tasks {
-    java {
-        withSourcesJar()
-        withJavadocJar()
-    }
-    withType<Javadoc>().configureEach {
-        options.encoding = "UTF-8"
-    }
-}
-
-publishing {
-    repositories {
-        maven {
-            name = "brandonli"
-            url = uri("https://repo.brandonli.me/snapshots")
-            credentials(PasswordCredentials::class)
-            authentication {
-                create<BasicAuthentication>("basic")
-            }
-        }
-    }
-    publications {
-        create<MavenPublication>("maven") {
-            groupId = "me.brandonli"
-            artifactId = project.name
-            version = "${rootProject.version}"
-            from(components["java"])
-        }
-    }
+    testImplementation(project(":mcav-common"))
 }
