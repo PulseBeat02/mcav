@@ -76,9 +76,9 @@ final class PlaybackEventListener extends MediaPlayerEventAdapter {
     handler.accept(handlerMessage, exception);
   }
 
+  @SuppressWarnings("java:S899") // media still opening when the wait ends counts as started
   boolean awaitOpened(final long timeoutMilliseconds) throws InterruptedException {
-    // media still opening when the wait ends counts as started
-    final boolean _ = this.settled.await(timeoutMilliseconds, TimeUnit.MILLISECONDS);
+    this.settled.await(timeoutMilliseconds, TimeUnit.MILLISECONDS);
 
     final boolean failedToOpen = this.failed.get();
     return !failedToOpen;
