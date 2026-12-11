@@ -63,8 +63,10 @@ final class ArchiveExtractor {
 
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE = PosixFilePermissions.fromString("rwxr-xr-x");
+
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> REGULAR = PosixFilePermissions.fromString("rw-r--r--");
+
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> FOLDER = PosixFilePermissions.fromString("rwxr-xr-x");
 
