@@ -627,7 +627,7 @@ public final class VideoPlayerManager {
    * @return true if a video plays again from its start when it ends
    * @since 1.0.0
    */
-  public boolean isLooping() {
+  public synchronized boolean isLooping() {
     return this.looping;
   }
 
