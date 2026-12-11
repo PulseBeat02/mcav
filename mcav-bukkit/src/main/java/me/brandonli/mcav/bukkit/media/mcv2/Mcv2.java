@@ -1422,6 +1422,7 @@ public final class Mcv2 {
     public static final Settings FAST = of(FAST_LAMBDA, FAST_THRESHOLDS);
 
     private final double lambda;
+
     @SuppressWarnings("java:S1845") // FAST is the preset that sets this flag
     private final boolean fast;
 
