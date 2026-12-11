@@ -541,6 +541,7 @@ final class PlaybackSession {
     }
   }
 
+  @SuppressWarnings("java:S2142") // signalEnd restores the interrupt once the loop ends
   private <ElementType extends @NonNull Object> boolean offerEnd(
     final BlockingQueue<ElementType> queue,
     final ElementType marker,
