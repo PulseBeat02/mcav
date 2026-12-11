@@ -61,7 +61,7 @@ final class InstallationManager implements AutoCloseable {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(InstallationManager.class);
 
-  static final List<RemoteRepository> REPOSITORIES = createDefaultRepositories();
+  static final List<RemoteRepository> DEFAULT_REPOSITORIES = createDefaultRepositories();
 
   static final List<String> OBSOLETE_FILE_NAMES = List.of("hash.properties", "hashes.properties");
 
@@ -110,7 +110,7 @@ final class InstallationManager implements AutoCloseable {
 
   InstallationManager(final Path folder) {
     final Path localRepository = defaultLocalRepository();
-    this(folder, REPOSITORIES, localRepository);
+    this(folder, DEFAULT_REPOSITORIES, localRepository);
   }
 
   InstallationManager(final Path folder, final List<RemoteRepository> repositories, final Path localRepository) {
