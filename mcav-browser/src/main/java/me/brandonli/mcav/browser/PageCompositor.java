@@ -158,7 +158,7 @@ final class PageCompositor implements MCAVOffscreenBrowser.PaintListener {
     }
   }
 
-  private void signalPaint() {
+  private synchronized void signalPaint() {
     this.paintsSinceSent++;
     this.notifyAll();
   }

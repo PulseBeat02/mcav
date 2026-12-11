@@ -790,6 +790,7 @@ final class HelperSession implements BrowserSession {
     }
   }
 
+  @SuppressWarnings("java:S2273") // the caller holds deliveryLock
   private boolean waitForFrameOrClose(final FrameWait wait, final long deadline) throws InterruptedException {
     while (!this.frameWaiting && !this.closing.get()) {
       final long remaining = deadline - System.nanoTime();
