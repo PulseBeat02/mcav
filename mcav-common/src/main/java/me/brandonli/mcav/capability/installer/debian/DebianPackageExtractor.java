@@ -135,12 +135,16 @@ public final class DebianPackageExtractor {
   private static final List<String> LIBRARY_TREES = List.of(LIBRARY_TREE, LEGACY_LIBRARY_TREE);
 
   private static final int EXECUTE_BITS = 0_111;
+
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE = PosixFilePermissions.fromString("rwxr-xr-x");
+
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> REGULAR = PosixFilePermissions.fromString("rw-r--r--");
+
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> FOLDER = PosixFilePermissions.fromString("rwxr-xr-x");
+
   private static final String POSIX_VIEW = "posix";
 
   private static final Set<StandardOpenOption> NEW_FILE = Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);

@@ -109,6 +109,7 @@ public final class IoUtils {
 
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE_PERMISSIONS = PosixFilePermissions.fromString("rwxr-xr-x");
+
   private static final String POSIX_ATTRIBUTE_VIEW = "posix";
 
   private static final int MOVE_ATTEMPTS = 3;
