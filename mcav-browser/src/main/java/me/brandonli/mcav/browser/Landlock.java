@@ -191,7 +191,7 @@ final class Landlock {
 
     try {
       // struct landlock_path_beneath_attr, packed: the rights, then the descriptor
-      final MemorySegment beneath = arena.allocate(Long.BYTES + Integer.BYTES);
+      final MemorySegment beneath = arena.allocate((long) Long.BYTES + Integer.BYTES);
       beneath.set(ValueLayout.JAVA_LONG_UNALIGNED, 0, rightsOf(rule, kind, handled));
       beneath.set(ValueLayout.JAVA_INT_UNALIGNED, Long.BYTES, (int) descriptor);
       final long added = invoke(Calls.SYSCALL, state, ADD_RULE, ruleset, RULE_PATH_BENEATH, beneath.address(), NO_ARGUMENT);
