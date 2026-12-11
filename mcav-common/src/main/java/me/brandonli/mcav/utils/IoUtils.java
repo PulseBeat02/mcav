@@ -144,6 +144,7 @@ public final class IoUtils {
   private static final Gson GSON = new Gson();
 
   private static final String TRUNCATED_ARCHIVE_MESSAGE = "Zip archive %s is truncated!";
+  private static final String ESCAPING_ENTRY_MESSAGE = "Zip entry %s escapes the destination directory!";
   private static final String PATH_NULL_MESSAGE = "Path must not be null!";
   private static final String SOURCE_NULL_MESSAGE = "Source must not be null!";
   private static final String RESOURCE_NULL_MESSAGE = "Resource must not be null!";
@@ -834,7 +835,14 @@ public final class IoUtils {
     final long remainingTotalSize
   ) throws IOException {
     final String name = entry.getName();
-    final Path target = resolveInside(destination, name);
+    final Path resolved = resolveEntryName(destination, name);
+    final Path target = resolved.normalize();
+    if (!target.startsWith(destination)) {
+      final String message = ESCAPING_ENTRY_MESSAGE.formatted(name);
+      throw new ZipEntryIntegrityException(message);
+    }
+
+    rejectUnsafeTarget(destination, target, name);
     if (entry.isDirectory()) {
       // a directory has no data; closing the entry would inflate whatever it carries, outside every size budget
       if (zip.read() != -1) {
@@ -853,19 +861,19 @@ public final class IoUtils {
     return writeZipEntry(zip, target, name, maximumEntrySize, remainingTotalSize);
   }
 
-  private static Path resolveInside(final Path destination, final String name) {
-    final Path resolved;
+  private static Path resolveEntryName(final Path destination, final String name) {
     try {
-      resolved = destination.resolve(name);
+      return destination.resolve(name);
     } catch (final InvalidPathException exception) {
       final String message = "Zip entry name %s is not a path of this system!".formatted(name);
       throw new ZipEntryIntegrityException(message, exception);
     }
+  }
 
-    final Path target = resolved.normalize();
-    final boolean insideDestination = isInside(destination, target);
-    if (!insideDestination) {
-      final String message = "Zip entry %s escapes the destination directory!".formatted(name);
+  private static void rejectUnsafeTarget(final Path destination, final Path target, final String name) {
+    final boolean climbsOut = hasParentDirectoryName(destination, target);
+    if (climbsOut) {
+      final String message = ESCAPING_ENTRY_MESSAGE.formatted(name);
       throw new ZipEntryIntegrityException(message);
     }
 
@@ -876,24 +884,19 @@ public final class IoUtils {
     }
 
     rejectSymbolicLinks(destination, target, name);
-    return target;
   }
 
-  private static boolean isInside(final Path destination, final Path target) {
-    if (!target.startsWith(destination)) {
-      return false;
-    }
-
+  private static boolean hasParentDirectoryName(final Path destination, final Path target) {
     // the zip file system keeps a .. that follows an empty name, as in the entry ../\x, when normalizing
     final Path relative = destination.relativize(target);
     for (final Path component : relative) {
       final String componentName = component.toString();
       if (componentName.equals(PARENT_DIRECTORY)) {
-        return false;
+        return true;
       }
     }
 
-    return true;
+    return false;
   }
 
   private static boolean hasEmptyName(final Path destination, final Path target) {
