@@ -69,11 +69,15 @@ export const randomBoolean = random => {
 };
 
 const randomSignedInteger = random => {
-    return randomInteger(random, MAXIMUM_NUMBER) - randomInteger(random, MAXIMUM_NUMBER);
+    const minuend = randomInteger(random, MAXIMUM_NUMBER);
+    const subtrahend = randomInteger(random, MAXIMUM_NUMBER);
+    return minuend - subtrahend;
 };
 
 const randomFraction = random => {
-    return (random() - random()) * MAXIMUM_NUMBER;
+    const minuend = random();
+    const subtrahend = random();
+    return (minuend - subtrahend) * MAXIMUM_NUMBER;
 };
 
 const randomCharacter = random => {
