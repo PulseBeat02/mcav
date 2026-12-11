@@ -781,6 +781,7 @@ final class VmProcess {
     }
   }
 
+  @SuppressWarnings("java:S2142") // the interrupt is restored once the wait ends
   private void awaitForcedExit(final Process running) {
     final long timeoutNanoseconds = TimeUnit.SECONDS.toNanos(STOP_TIMEOUT_SECONDS);
     final long deadline = System.nanoTime() + timeoutNanoseconds;
