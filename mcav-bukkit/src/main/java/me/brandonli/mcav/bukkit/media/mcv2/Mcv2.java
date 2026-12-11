@@ -878,7 +878,7 @@ public final class Mcv2 {
   private static double[][] interpolationBasis(final int size) {
     final double[][] basis = new double[size][GRID];
     for (int pixel = 0; pixel < size; pixel++) {
-      final double position = Math.min(Math.max(((pixel + CENTER_OFFSET) * GRID) / size - CENTER_OFFSET, 0), GRID - 1);
+      final double position = Math.min(Math.max(((pixel + CENTER_OFFSET) * GRID) / size - CENTER_OFFSET, 0), (double) GRID - 1);
       final int lower = (int) position;
       final int upper = Math.min(lower + 1, GRID - 1);
       basis[pixel][lower] += 1 - (position - lower);
@@ -3360,7 +3360,7 @@ public final class Mcv2 {
     public void cluster(final int[] source, final int size, final int[] endpoints) {
       this.checkSize(size);
       this.checkBlock(source.length, size);
-      this.checkLength(endpoints.length, PALETTE_COLORS * Mcv2Decoder.CHANNELS);
+      this.checkLength(endpoints.length, (long) PALETTE_COLORS * Mcv2Decoder.CHANNELS);
 
       try {
         this.binding.cluster.invokeExact(this.segmentOf(source), size, this.segmentOf(endpoints));
@@ -3374,7 +3374,7 @@ public final class Mcv2 {
       Preconditions.checkArgument(count >= 0 && count <= Mcv2Decoder.ROOT_SIZE * Mcv2Decoder.ROOT_SIZE, INVALID_PIXEL_COUNT_MESSAGE);
       this.checkLength(source.length, count * (long) Mcv2Decoder.CHANNELS);
       this.checkLength(selectors.length, count);
-      this.checkLength(colors.length, PALETTE_COLORS * Mcv2Decoder.CHANNELS);
+      this.checkLength(colors.length, (long) PALETTE_COLORS * Mcv2Decoder.CHANNELS);
 
       System.arraycopy(endpoints, 0, colors, 0, PALETTE_COLORS * Mcv2Decoder.CHANNELS);
       try {
@@ -3389,7 +3389,7 @@ public final class Mcv2 {
       this.checkSize(size);
       this.checkBlock(source.length, size);
       this.checkLength(selectors.length, size * (long) size);
-      this.checkLength(colors.length, PALETTE_COLORS * Mcv2Decoder.CHANNELS);
+      this.checkLength(colors.length, (long) PALETTE_COLORS * Mcv2Decoder.CHANNELS);
 
       System.arraycopy(endpoints, 0, colors, 0, PALETTE_COLORS * Mcv2Decoder.CHANNELS);
       try {

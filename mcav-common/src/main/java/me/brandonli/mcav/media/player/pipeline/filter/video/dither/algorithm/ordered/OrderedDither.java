@@ -66,6 +66,7 @@ public final class OrderedDither extends AbstractDitherAlgorithm implements Baye
    * @throws IllegalArgumentException if the matrix of {@code mapper} is empty or its rows differ in length
    * @since 1.0.0
    */
+  @SuppressWarnings("javabugs:S6466") // checkArgument throws before an empty matrix is read
   public OrderedDither(final DitherPalette palette, final PixelMapper mapper) {
     super(palette);
     Preconditions.checkNotNull(mapper, "Pixel mapper must not be null!");

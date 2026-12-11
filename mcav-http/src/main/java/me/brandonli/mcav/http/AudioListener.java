@@ -54,16 +54,6 @@ final class AudioListener {
     final WebSocketSession session,
     final long sendTimeLimitMilliseconds,
     final int bufferLimitBytes,
-    final Consumer<AudioListener> failureHandler
-  ) {
-    this(session, sendTimeLimitMilliseconds, bufferLimitBytes, failureHandler, System::nanoTime);
-  }
-
-  @VisibleForTesting
-  AudioListener(
-    final WebSocketSession session,
-    final long sendTimeLimitMilliseconds,
-    final int bufferLimitBytes,
     final Consumer<AudioListener> failureHandler,
     final LongSupplier nanosecondClock
   ) {

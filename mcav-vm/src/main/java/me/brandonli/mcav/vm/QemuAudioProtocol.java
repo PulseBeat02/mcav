@@ -235,7 +235,7 @@ final class QemuAudioProtocol {
   }
 
   static void readServerInitialization(final DataInput input) throws IOException {
-    skipFully(input, FRAMEBUFFER_SIZE_BYTES + PIXEL_FORMAT_BYTES);
+    skipFully(input, (long) FRAMEBUFFER_SIZE_BYTES + PIXEL_FORMAT_BYTES);
     readText(input);
   }
 
@@ -296,7 +296,7 @@ final class QemuAudioProtocol {
   }
 
   private static Message readColorMap(final DataInput input) throws IOException {
-    skipFully(input, COLOR_MAP_PADDING_BYTES + FIRST_COLOR_BYTES);
+    skipFully(input, (long) COLOR_MAP_PADDING_BYTES + FIRST_COLOR_BYTES);
 
     final int colors = input.readUnsignedShort();
     final long colorBytes = (long) colors * COLOR_BYTES;

@@ -122,6 +122,7 @@ public final class FramePixels {
     return (int) size;
   }
 
+  @SuppressWarnings("javabugs:S2259") // checkArgument throws before a missing image is read
   private static ByteBuffer getPlane(final Frame frame) {
     final Buffer[] image = frame.image;
     Preconditions.checkArgument(image != null && image.length > 0, "Frame does not contain an image!");

@@ -159,6 +159,9 @@ final class IoUtilsTest {
   private static final String NUL_ESCAPE_PATH = "../\u0000escape.txt";
   private static final String BACKSLASH_ESCAPE_PATH = "../\\escape.txt";
   private static final String FOLDER_BACKSLASH_ESCAPE_PATH = "folder/\\escape.txt";
+  private static final String ESCAPE_FOLDER_NAME = "escaped-folder";
+  private static final String PARENT_ESCAPE_FOLDER = "../escaped-folder/";
+  private static final String ABSOLUTE_ESCAPE_FOLDER = "/escaped-folder/";
   private static final String SAFE_SIBLING_DIRECTORY = "safe-sibling";
   private static final String LINKED_KEPT_PATH = "linked/kept.txt";
   private static final String LINKED_CREATED_ENTRY = "linked/created/";
@@ -707,6 +710,23 @@ final class IoUtilsTest {
     final boolean siblingExists = Files.exists(sibling);
     assertFalse(escapedExists);
     assertFalse(siblingExists, "a sibling whose name starts with the destination name is outside of it");
+  }
+
+  @Test
+  void shouldRejectDirectoryEntriesThatEscapeTheDestination() throws IOException {
+    final Path destination = this.directory.resolve(SAFE_DIRECTORY);
+    final String[] names = { PARENT_ESCAPE_FOLDER, ABSOLUTE_ESCAPE_FOLDER };
+    for (final String name : names) {
+      final Path archive = this.writeZip(name, "");
+      assertThrows(ZipEntryIntegrityException.class, () -> IoUtils.unzip(archive, destination), name);
+    }
+
+    final Path escaped = this.directory.resolve(ESCAPE_FOLDER_NAME);
+    final Path absolute = Path.of(ABSOLUTE_ESCAPE_FOLDER);
+    final boolean escapedExists = Files.exists(escaped);
+    final boolean absoluteExists = Files.exists(absolute);
+    assertFalse(escapedExists);
+    assertFalse(absoluteExists);
   }
 
   @Test

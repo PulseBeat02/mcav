@@ -297,7 +297,7 @@ public final class TransportPages {
 
     final byte[] header = readHeader(symbols);
     final int size = parsePayloadSize(header);
-    return (int) symbolCount(HEADER_BYTES + size);
+    return (int) symbolCount((long) HEADER_BYTES + size);
   }
 
   private static byte[] readHeader(final byte[] symbols) {

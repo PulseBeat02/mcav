@@ -137,7 +137,13 @@ final class AudioListenerTest {
     Mockito.when(this.session.getId()).thenReturn(SESSION_ID);
     Mockito.when(this.session.isOpen()).thenReturn(true);
 
-    final AudioListener listener = new AudioListener(this.session, sendTimeLimitMilliseconds, bufferLimitBytes, this.failure::complete);
+    final AudioListener listener = new AudioListener(
+      this.session,
+      sendTimeLimitMilliseconds,
+      bufferLimitBytes,
+      this.failure::complete,
+      System::nanoTime
+    );
     this.listeners.add(listener);
 
     return listener;

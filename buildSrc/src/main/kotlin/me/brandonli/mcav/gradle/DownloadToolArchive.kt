@@ -23,6 +23,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URLConnection
+import java.nio.file.Files
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -158,7 +159,7 @@ abstract class DownloadToolArchive : DefaultTask() {
     private fun verifyChecksum(archive: File, address: String, expected: String): Unit {
         val actual: String = ToolDigests.sha256(archive)
         if (actual != expected) {
-            archive.delete()
+            Files.delete(archive.toPath())
 
             val message: String = "Tool archive $address has SHA-256 $actual instead of the pinned $expected, so it was not installed!"
             throw GradleException(message)

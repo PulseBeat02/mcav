@@ -268,8 +268,8 @@ final class HelperProtocol {
     checkLength(
       LOAD_ERROR,
       length,
-      ERROR_CODE_BYTES + STRING_LENGTH_BYTES + STRING_LENGTH_BYTES,
-      ERROR_CODE_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES
+      (long) ERROR_CODE_BYTES + STRING_LENGTH_BYTES + STRING_LENGTH_BYTES,
+      (long) ERROR_CODE_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES
     );
 
     final int code = input.readInt();
@@ -369,7 +369,7 @@ final class HelperProtocol {
   }
 
   private static HelperMessage readKey(final DataInput input, final int length) throws IOException {
-    checkLength(KEY, length, ACTION_BYTES + STRING_LENGTH_BYTES, ACTION_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES);
+    checkLength(KEY, length, (long) ACTION_BYTES + STRING_LENGTH_BYTES, (long) ACTION_BYTES + STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES);
 
     final int action = input.readUnsignedByte();
     if (action > KEY_TYPE) {
@@ -395,7 +395,7 @@ final class HelperProtocol {
   }
 
   private static String readSingleString(final DataInput input, final int type, final int length) throws IOException {
-    checkLength(type, length, STRING_LENGTH_BYTES, STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES);
+    checkLength(type, length, STRING_LENGTH_BYTES, (long) STRING_LENGTH_BYTES + MAXIMUM_TEXT_BYTES);
 
     final byte[] bytes = readStringBytes(input);
     if (STRING_LENGTH_BYTES + bytes.length != length) {

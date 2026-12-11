@@ -279,8 +279,8 @@ public final class Mcv2Pacer {
 
     // Dithering throughput does not measure the video's frame rate.
     if (this.lastArrival != NEVER && now > this.lastArrival && !rung.isDithered()) {
-      final double interval = now - this.lastArrival;
-      this.videoInterval = this.smooth(this.videoInterval, interval);
+      final long interval = now - this.lastArrival;
+      this.videoInterval = this.smooth(this.videoInterval, (double) interval);
     }
 
     this.lastArrival = now;

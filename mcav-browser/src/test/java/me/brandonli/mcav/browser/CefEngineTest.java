@@ -81,6 +81,7 @@ class CefEngineTest {
 
   private static final long SCRIPT_TIMEOUT_MILLISECONDS = 1_000L;
   private static final long SHUTDOWN_TIMEOUT_MILLISECONDS = 1_000L;
+  private static final long MISSED_SHUTDOWN_TIMEOUT_MILLISECONDS = 50L;
 
   private static final String SOCKET_FILE = "s";
   private static final String NATIVES_FOLDER = "natives";
@@ -604,6 +605,16 @@ class CefEngineTest {
       assertTrue(interruptKept, "the interrupt is kept");
     } finally {
       Thread.interrupted();
+    }
+  }
+
+  @Test
+  void shouldReportACefThatDoesNotShutDownInTime() {
+    try (final StandardError errors = new StandardError()) {
+      this.engine.shutDown(() -> {}, new CountDownLatch(1), MISSED_SHUTDOWN_TIMEOUT_MILLISECONDS);
+      final String text = errors.text();
+      final boolean reportsTheTimeout = text.contains("CEF did not shut down within 50 milliseconds.");
+      assertTrue(reportsTheTimeout, text);
     }
   }
 

@@ -537,7 +537,10 @@ final class CefEngine implements HelperEngine {
   void shutDown(final Runnable shutdown, final CountDownLatch terminated, final long timeoutMilliseconds) {
     try {
       EventQueue.invokeAndWait(shutdown);
-      terminated.await(timeoutMilliseconds, TimeUnit.MILLISECONDS);
+      final boolean terminatedInTime = terminated.await(timeoutMilliseconds, TimeUnit.MILLISECONDS);
+      if (!terminatedInTime) {
+        System.err.println("CEF did not shut down within %s milliseconds.".formatted(timeoutMilliseconds));
+      }
     } catch (final InterruptedException exception) {
       final Thread current = Thread.currentThread();
       current.interrupt();

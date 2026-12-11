@@ -323,7 +323,13 @@ public final class SpringHttpResult implements HttpResult {
     }
 
     final String id = session.getId();
-    final AudioListener listener = new AudioListener(session, SEND_TIME_LIMIT_MILLISECONDS, SEND_BUFFER_LIMIT_BYTES, this::dropListener);
+    final AudioListener listener = new AudioListener(
+      session,
+      SEND_TIME_LIMIT_MILLISECONDS,
+      SEND_BUFFER_LIMIT_BYTES,
+      this::dropListener,
+      System::nanoTime
+    );
     this.listeners.put(id, listener);
     listener.start();
 

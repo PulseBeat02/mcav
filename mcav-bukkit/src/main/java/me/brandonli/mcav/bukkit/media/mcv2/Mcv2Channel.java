@@ -318,7 +318,7 @@ public final class Mcv2Channel {
       return true;
     }
 
-    final double reach = viewDistance * CHUNK_BLOCKS + margin;
+    final double reach = (double) viewDistance * CHUNK_BLOCKS + margin;
     return this.distanceToWall(player.getLocation()) > reach;
   }
 
@@ -331,11 +331,11 @@ public final class Mcv2Channel {
     final int firstZ = origin.getBlockZ();
     final int lastZ = firstZ + right.getModZ() * span;
     final double lowX = Math.min(firstX, lastX);
-    final double highX = Math.max(firstX, lastX) + 1;
+    final double highX = (double) Math.max(firstX, lastX) + 1;
     final double bottomY = origin.getBlockY() - (this.configuration.getRows() - 1);
     final double topY = origin.getBlockY() + 1;
     final double lowZ = Math.min(firstZ, lastZ);
-    final double highZ = Math.max(firstZ, lastZ) + 1;
+    final double highZ = (double) Math.max(firstZ, lastZ) + 1;
     final double outsideX = this.distanceOutside(location.getX(), lowX, highX);
     final double outsideY = this.distanceOutside(location.getY(), bottomY, topY);
     final double outsideZ = this.distanceOutside(location.getZ(), lowZ, highZ);
