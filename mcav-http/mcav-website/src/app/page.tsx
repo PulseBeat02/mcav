@@ -1078,7 +1078,7 @@ const AudioStreamPlayer = (): React.JSX.Element => {
     }, [stopStream]);
 
     const changeVolume = useCallback((event: React.ChangeEvent<HTMLInputElement>): void => {
-        const newVolume: number = parseInt(event.target.value, DECIMAL_RADIX);
+        const newVolume: number = Number.parseInt(event.target.value, DECIMAL_RADIX);
         volumeRef.current = newVolume;
         setVolume(newVolume);
 
