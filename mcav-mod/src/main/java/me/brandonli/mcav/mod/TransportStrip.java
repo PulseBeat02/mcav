@@ -235,7 +235,7 @@ final class TransportStrip {
     floats[ORIGIN_OFFSET + W_COMPONENT] = anchor.getColumns();
     floats[RIGHT_OFFSET + W_COMPONENT] = anchor.getRows();
     final int anchorIndex = column * ANCHOR_INDEX_STRIDE + row;
-    floats[DOWN_OFFSET + W_COMPONENT] = anchorIndex;
+    floats[DOWN_OFFSET + W_COMPONENT] = (float) anchorIndex;
     System.arraycopy(projection, MATRIX_START, floats, PROJECTION_OFFSET, GameMatrices.FLOATS_PER_MATRIX);
     return floats;
   }
