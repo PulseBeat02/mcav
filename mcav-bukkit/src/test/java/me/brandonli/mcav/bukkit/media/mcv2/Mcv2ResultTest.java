@@ -882,7 +882,7 @@ final class Mcv2ResultTest {
     // block 1's center white, the others black
     final int offset = (16 * 1024 + 48) * 3;
     rgb[offset] = rgb[offset + 1] = rgb[offset + 2] = (byte) 255;
-    final String fingerprint = Mcv2FrameEvent.fingerprint(rgb, 1024, 32);
+    final String fingerprint = Mcv2FrameEvent.computeFingerprint(rgb, 1024, 32);
 
     final int expectedLength = 2 * Mcv2FrameEvent.FINGERPRINT_PIXELS;
     final int length = fingerprint.length();
@@ -891,10 +891,10 @@ final class Mcv2ResultTest {
     final String firstSample = fingerprint.substring(0, 6);
     assertEquals("00ff00", firstSample);
     // a video narrower than the blocks, or too short for row 16, has fewer samples
-    final int narrowLength = Mcv2FrameEvent.fingerprint(new byte[20 * 20 * 3], 20, 20).length();
+    final int narrowLength = Mcv2FrameEvent.computeFingerprint(new byte[20 * 20 * 3], 20, 20).length();
     assertEquals(2, narrowLength);
 
-    final String shortFingerprint = Mcv2FrameEvent.fingerprint(new byte[64 * 16 * 3], 64, 16);
+    final String shortFingerprint = Mcv2FrameEvent.computeFingerprint(new byte[64 * 16 * 3], 64, 16);
     assertEquals("", shortFingerprint);
   }
 
