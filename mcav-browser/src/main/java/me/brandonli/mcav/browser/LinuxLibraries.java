@@ -93,7 +93,7 @@ final class LinuxLibraries {
   static final Object INSTALL_LOCK = "the installation of the Linux libraries of mcav";
 
   private static final Pattern PLATFORM = Pattern.compile("[a-z0-9]+-[a-z0-9]+");
-  private static final Pattern SONAME = Pattern.compile("lib[A-Za-z0-9_+.-]+\\.so(\\.[0-9]+)*");
+  private static final Pattern SONAME = Pattern.compile("lib[A-Za-z0-9_+.-]+\\.so(\\.[0-9]+)*+");
   private static final Pattern PACKAGE_PATH = Pattern.compile("(usr/)?lib/[a-z0-9_-]+/(nss/)?[A-Za-z0-9_+.-]+");
   private static final Pattern POOL_PATH = Pattern.compile("pool/(updates/)?main/[a-z0-9+.-]+/[a-z0-9+.-]+/[A-Za-z0-9_+.:~-]+\\.deb");
   private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}");
