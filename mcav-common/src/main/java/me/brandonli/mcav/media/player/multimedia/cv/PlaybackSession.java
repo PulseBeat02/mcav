@@ -275,7 +275,7 @@ final class PlaybackSession {
         ThrowableUtils.throwIfFatal(exception);
         this.reportIfRunning("Failed to start the audio source.", exception);
       } finally {
-        this.audioQueue.offer(END_OF_AUDIO);
+        this.signalEnd(this.audioQueue, END_OF_AUDIO);
       }
 
       return;
