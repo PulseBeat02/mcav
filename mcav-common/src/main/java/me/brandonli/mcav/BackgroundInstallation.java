@@ -48,7 +48,7 @@ final class BackgroundInstallation {
   private final DependencyLoader dependencyLoader;
   private final CapabilityGuard guard;
 
-  @SuppressWarnings("java:S1845") // LOGGER is the default of this injected logger
+  @SuppressWarnings({ "java:S1845", "java:S9436" }) // LOGGER is the default of this injected logger
   private final Logger logger;
 
   private final Duration cancelTimeout;
