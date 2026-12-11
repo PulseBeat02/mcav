@@ -90,7 +90,13 @@ final class PackLayout {
 
     final long @Nullable [] streams = parseNumbers(packConstants, STREAMS_DECLARATION, count, UNSIGNED, MAXIMUM_STREAM);
     final long @Nullable [] slots = parseNumbers(packConstants, SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
-    final long @Nullable [] firstSlots = parseNumbers(packConstants, FIRST_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SCREENS * MAXIMUM_SLOTS);
+    final long @Nullable [] firstSlots = parseNumbers(
+      packConstants,
+      FIRST_SLOTS_DECLARATION,
+      count,
+      SIGNED,
+      MAXIMUM_SCREENS * MAXIMUM_SLOTS
+    );
     final long @Nullable [] keySlots = parseNumbers(packConstants, KEY_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
     if (streams == null || slots == null || firstSlots == null || keySlots == null) {
       return Optional.empty();
