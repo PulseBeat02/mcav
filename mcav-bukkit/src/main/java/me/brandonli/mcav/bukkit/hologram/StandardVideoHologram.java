@@ -145,7 +145,7 @@ public final class StandardVideoHologram extends VideoHologram {
     final @Nullable String reportedUploader = uploaderValue.orElse(null);
     final String title = reportedTitle == null ? UNKNOWN_TITLE : reportedTitle;
     final String uploader = reportedUploader == null ? UNKNOWN_UPLOADER : reportedUploader;
-    final int timestamp = dump.getTimestamp();
+    final long timestamp = dump.getTimestamp();
     final String uploadDate = this.formatUploadDate(timestamp);
     // names from the site go in as unparsed text: escaping them leaves a trailing backslash, which would escape the closing tag after them
     return MINI_MESSAGE.deserialize(
@@ -156,7 +156,7 @@ public final class StandardVideoHologram extends VideoHologram {
     );
   }
 
-  private String formatUploadDate(final int timestamp) {
+  private String formatUploadDate(final long timestamp) {
     if (timestamp <= 0) {
       return UNKNOWN_DATE;
     }

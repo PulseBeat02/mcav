@@ -1422,6 +1422,8 @@ public final class Mcv2 {
     public static final Settings FAST = of(FAST_LAMBDA, FAST_THRESHOLDS);
 
     private final double lambda;
+
+    @SuppressWarnings("java:S1845") // FAST is the preset that sets this flag
     private final boolean fast;
 
     private Settings(final double lambda, final boolean fast) {
@@ -2118,7 +2120,7 @@ public final class Mcv2 {
     }
   }
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record FrameRequest(
     byte[] sourcePixels,
     int width,
@@ -2130,10 +2132,10 @@ public final class Mcv2 {
     Mcv2FrameKind planned
   ) {}
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record LimitedSearch(SearchResult searched, byte[] data, double lambda) {}
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record Descent(FrameState frame, BlockCoder[] coders, double fineThreshold) {}
 
   private record Choice(TreeNode node, double cost, int leaves) {}
@@ -2975,7 +2977,7 @@ public final class Mcv2 {
       ValueLayout.JAVA_INT
     );
 
-    private static final FunctionDescriptor PREDICT = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor PREDICT_SIGNATURE = FunctionDescriptor.ofVoid(
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
       ValueLayout.JAVA_INT,
@@ -2987,7 +2989,7 @@ public final class Mcv2 {
       ValueLayout.ADDRESS
     );
 
-    private static final FunctionDescriptor FIT = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor FIT_SIGNATURE = FunctionDescriptor.ofVoid(
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
       ValueLayout.ADDRESS,
@@ -3000,14 +3002,14 @@ public final class Mcv2 {
       ValueLayout.ADDRESS
     );
 
-    private static final FunctionDescriptor ASSIGN = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor ASSIGN_SIGNATURE = FunctionDescriptor.ofVoid(
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
       ValueLayout.ADDRESS,
       ValueLayout.ADDRESS
     );
 
-    private static final FunctionDescriptor ASSIGN_PATTERN = FunctionDescriptor.of(
+    private static final FunctionDescriptor ASSIGN_PATTERN_SIGNATURE = FunctionDescriptor.of(
       ValueLayout.JAVA_INT,
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
@@ -3015,7 +3017,7 @@ public final class Mcv2 {
       ValueLayout.ADDRESS
     );
 
-    private static final FunctionDescriptor SEEDED = FunctionDescriptor.of(
+    private static final FunctionDescriptor SEEDED_SIGNATURE = FunctionDescriptor.of(
       ValueLayout.JAVA_INT,
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
@@ -3029,7 +3031,7 @@ public final class Mcv2 {
       ValueLayout.JAVA_INT
     );
 
-    private static final FunctionDescriptor LOAD_SOURCE = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor LOAD_SOURCE_SIGNATURE = FunctionDescriptor.ofVoid(
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
       ValueLayout.JAVA_INT,
@@ -3039,7 +3041,7 @@ public final class Mcv2 {
       ValueLayout.ADDRESS
     );
 
-    private static final FunctionDescriptor RESIDUAL_TARGET = FunctionDescriptor.ofVoid(
+    private static final FunctionDescriptor RESIDUAL_TARGET_SIGNATURE = FunctionDescriptor.ofVoid(
       ValueLayout.ADDRESS,
       ValueLayout.ADDRESS,
       ValueLayout.JAVA_INT,
@@ -3068,15 +3070,15 @@ public final class Mcv2 {
       this.solid = handle.apply(SOLID_KERNEL, SCORED_SOLID);
       this.palette = handle.apply(PALETTE_KERNEL, SCORED_PREDICTION);
       this.compact = handle.apply(COMPACT_KERNEL, SCORED_COMPACT);
-      this.predict = handle.apply(PREDICT_KERNEL, PREDICT);
-      this.fit = handle.apply(FIT_KERNEL, FIT);
+      this.predict = handle.apply(PREDICT_KERNEL, PREDICT_SIGNATURE);
+      this.fit = handle.apply(FIT_KERNEL, FIT_SIGNATURE);
       this.cluster = handle.apply(CLUSTER_KERNEL, BLOCK_TO_ARRAY);
-      this.assign = handle.apply(ASSIGN_KERNEL, ASSIGN);
-      this.assignPattern = handle.apply(ASSIGN_PATTERN_KERNEL, ASSIGN_PATTERN);
-      this.seeded = handle.apply(SEEDED_KERNEL, SEEDED);
-      this.loadSource = handle.apply(LOAD_SOURCE_KERNEL, LOAD_SOURCE);
+      this.assign = handle.apply(ASSIGN_KERNEL, ASSIGN_SIGNATURE);
+      this.assignPattern = handle.apply(ASSIGN_PATTERN_KERNEL, ASSIGN_PATTERN_SIGNATURE);
+      this.seeded = handle.apply(SEEDED_KERNEL, SEEDED_SIGNATURE);
+      this.loadSource = handle.apply(LOAD_SOURCE_KERNEL, LOAD_SOURCE_SIGNATURE);
       this.halve = handle.apply(HALVE_KERNEL, BLOCK_TO_ARRAY);
-      this.residualTarget = handle.apply(RESIDUAL_TARGET_KERNEL, RESIDUAL_TARGET);
+      this.residualTarget = handle.apply(RESIDUAL_TARGET_KERNEL, RESIDUAL_TARGET_SIGNATURE);
     }
 
     @SuppressWarnings("restricted") // the Linker downcalls are restricted methods of the foreign function API
@@ -4269,6 +4271,7 @@ public final class Mcv2 {
 
     private static final int PROCESSORS_PER_DEFAULT_THREAD = 2;
 
+    @SuppressWarnings("java:S3014") // the group caps the priority of every worker the pool starts
     private static final ThreadGroup GROUP = lowPriorityGroup();
 
     private static @Nullable Pool shared;
@@ -4354,6 +4357,7 @@ public final class Mcv2 {
       return thread;
     }
 
+    @SuppressWarnings("java:S3014") // the group caps the priority of every worker the pool starts
     private static ThreadGroup lowPriorityGroup() {
       final ThreadGroup group = new ThreadGroup(THREAD_GROUP_NAME);
       group.setMaxPriority(Thread.MIN_PRIORITY);

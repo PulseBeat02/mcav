@@ -160,7 +160,7 @@ final class FormatModelTest {
     final Optional<String> expectedUploaderUrl = Optional.of("https://www.youtube.com/@example");
     final Optional<String> uploadDate = dump.getUploadDate();
     final Optional<String> expectedUploadDate = Optional.of("20091025");
-    final int timestamp = dump.getTimestamp();
+    final long timestamp = dump.getTimestamp();
     final double duration = dump.getDuration();
     final Optional<String> durationString = dump.getDurationString();
     final Optional<String> expectedDurationString = Optional.of("3:32");
@@ -200,7 +200,7 @@ final class FormatModelTest {
     assertEquals(expectedUploaderId, uploaderId);
     assertEquals(expectedUploaderUrl, uploaderUrl);
     assertEquals(expectedUploadDate, uploadDate);
-    assertEquals(1256453732, timestamp);
+    assertEquals(1256453732L, timestamp);
     assertEquals(212, duration);
     assertEquals(expectedDurationString, durationString);
     assertEquals(1700000000, viewCount);

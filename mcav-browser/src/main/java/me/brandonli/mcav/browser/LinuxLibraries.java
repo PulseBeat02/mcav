@@ -78,7 +78,7 @@ final class LinuxLibraries {
   static final String JAWT = "libjawt.so";
 
   // tried in order; the hash decides whether a package is the pinned one
-  static final List<String> MIRRORS = List.of("https://archive.debian.org/debian/", "https://deb.debian.org/debian/");
+  static final List<String> PACKAGE_MIRRORS = List.of("https://archive.debian.org/debian/", "https://deb.debian.org/debian/");
 
   // for the pins in pool/updates/; the snapshot archive keeps every file under a permanent address
   static final List<String> SECURITY_MIRRORS = List.of(
@@ -93,7 +93,7 @@ final class LinuxLibraries {
   static final Object INSTALL_LOCK = "the installation of the Linux libraries of mcav";
 
   private static final Pattern PLATFORM = Pattern.compile("[a-z0-9]+-[a-z0-9]+");
-  private static final Pattern SONAME = Pattern.compile("lib[A-Za-z0-9_+.-]+\\.so(\\.[0-9]+)*");
+  private static final Pattern SONAME = Pattern.compile("lib[A-Za-z0-9_+.-]+\\.so(\\.[0-9]+)*+");
   private static final Pattern PACKAGE_PATH = Pattern.compile("(usr/)?lib/[a-z0-9_-]+/(nss/)?[A-Za-z0-9_+.-]+");
   private static final Pattern POOL_PATH = Pattern.compile("pool/(updates/)?main/[a-z0-9+.-]+/[a-z0-9+.-]+/[A-Za-z0-9_+.:~-]+\\.deb");
   private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}");
@@ -163,7 +163,7 @@ final class LinuxLibraries {
     final Path folder = defaultFolder();
     final ClassLoader loader = requireNonNull(LinuxLibraries.class.getClassLoader(), "MCAV must not be loaded by the boot loader!");
     final List<String> pins = readResource(loader);
-    this(folder, HttpDownloader::download, MIRRORS, SECURITY_MIRRORS, pins);
+    this(folder, HttpDownloader::download, PACKAGE_MIRRORS, SECURITY_MIRRORS, pins);
   }
 
   @VisibleForTesting

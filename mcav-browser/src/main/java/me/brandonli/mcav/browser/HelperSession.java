@@ -101,6 +101,8 @@ final class HelperSession implements BrowserSession {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(HelperSession.class);
 
+  private static final SecureRandom RANDOM = new SecureRandom();
+
   private static final int MAXIMUM_QUEUED_INPUT = 128;
   private static final int INPUT_THREADS = 1;
   private static final long NO_KEEP_ALIVE_MILLISECONDS = 0L;
@@ -414,9 +416,8 @@ final class HelperSession implements BrowserSession {
 
   @VisibleForTesting
   static byte[] createToken() {
-    final SecureRandom random = new SecureRandom();
     final byte[] token = new byte[HelperProtocol.TOKEN_BYTES];
-    random.nextBytes(token);
+    RANDOM.nextBytes(token);
 
     return token;
   }
@@ -789,6 +790,7 @@ final class HelperSession implements BrowserSession {
     }
   }
 
+  @SuppressWarnings("java:S2273") // the caller holds deliveryLock
   private boolean waitForFrameOrClose(final FrameWait wait, final long deadline) throws InterruptedException {
     while (!this.frameWaiting && !this.closing.get()) {
       final long remaining = deadline - System.nanoTime();

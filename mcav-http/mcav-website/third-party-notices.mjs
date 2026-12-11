@@ -97,7 +97,7 @@ if (!output) {
 const shipped = findShippedPackages();
 const sections = [...shipped]
     .map(([path, manifest]) => formatSection(path, manifest))
-    .sort();
+    .sort(); // NOSONAR javascript:S2871 code unit order is the same on every machine
 
 const header =
     `The audio web page of mcav-http is built from the npm packages below; their code ships, minified, in the jar.\n${sections.length} packages, each with its license as the package carries it.\n`;

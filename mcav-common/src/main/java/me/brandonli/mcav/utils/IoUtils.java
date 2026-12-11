@@ -107,7 +107,9 @@ public final class IoUtils {
   private static final int FIRST_VNC_PORT = 5900;
   private static final int LAST_PORT = 65535;
 
+  @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE_PERMISSIONS = PosixFilePermissions.fromString("rwxr-xr-x");
+
   private static final String POSIX_ATTRIBUTE_VIEW = "posix";
 
   private static final int MOVE_ATTEMPTS = 3;

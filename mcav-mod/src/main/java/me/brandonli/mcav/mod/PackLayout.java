@@ -39,16 +39,17 @@ final class PackLayout {
 
   private static final int MAXIMUM_SCREENS = 8;
   private static final int MAXIMUM_SLOTS = 8;
+  private static final long MAXIMUM_FIRST_SLOT = (long) MAXIMUM_SCREENS * MAXIMUM_SLOTS;
   private static final long MAXIMUM_STREAM = 0xFFFF_FFFFL;
 
   private static final Pattern SCREENS = Pattern.compile("const int MCV2_SCREENS = (\\d{1,2});");
 
   private static final int COUNT_GROUP = 1;
 
-  private static final String STREAMS = "uint MCV2_SCREEN_STREAMS";
-  private static final String SLOTS = "int MCV2_SCREEN_SLOTS";
-  private static final String FIRST_SLOTS = "int MCV2_SCREEN_FIRST_SLOTS";
-  private static final String KEY_SLOTS = "int MCV2_SCREEN_KEY_SLOTS";
+  private static final String STREAMS_DECLARATION = "uint MCV2_SCREEN_STREAMS";
+  private static final String SLOTS_DECLARATION = "int MCV2_SCREEN_SLOTS";
+  private static final String FIRST_SLOTS_DECLARATION = "int MCV2_SCREEN_FIRST_SLOTS";
+  private static final String KEY_SLOTS_DECLARATION = "int MCV2_SCREEN_KEY_SLOTS";
 
   // ten digits hold any uint
   private static final String UNSIGNED = "(\\d{1,10})u";
@@ -88,10 +89,10 @@ final class PackLayout {
       return Optional.empty();
     }
 
-    final long @Nullable [] streams = parseNumbers(packConstants, STREAMS, count, UNSIGNED, MAXIMUM_STREAM);
-    final long @Nullable [] slots = parseNumbers(packConstants, SLOTS, count, SIGNED, MAXIMUM_SLOTS);
-    final long @Nullable [] firstSlots = parseNumbers(packConstants, FIRST_SLOTS, count, SIGNED, MAXIMUM_SCREENS * MAXIMUM_SLOTS);
-    final long @Nullable [] keySlots = parseNumbers(packConstants, KEY_SLOTS, count, SIGNED, MAXIMUM_SLOTS);
+    final long @Nullable [] streams = parseNumbers(packConstants, STREAMS_DECLARATION, count, UNSIGNED, MAXIMUM_STREAM);
+    final long @Nullable [] slots = parseNumbers(packConstants, SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
+    final long @Nullable [] firstSlots = parseNumbers(packConstants, FIRST_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_FIRST_SLOT);
+    final long @Nullable [] keySlots = parseNumbers(packConstants, KEY_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
     if (streams == null || slots == null || firstSlots == null || keySlots == null) {
       return Optional.empty();
     }

@@ -136,9 +136,10 @@ const createProcessor = state => {
     const sandbox = vm.createContext({
         Float32Array, DataView, ArrayBuffer, Math, Date, Set, window: {},
     });
-    const PcmProcessor = vm.runInContext(script, sandbox, {filename: PAGE.pathname});
+    const PcmProcessor = vm.runInContext(script, sandbox, {filename: PAGE.pathname}); // NOSONAR javascript:S1523 the page script under test
     const context = new FakeAudioContext(state);
-    const processor = new PcmProcessor({encoding: SOUND_ENCODING, channels: CHANNELS, sampleRate: SAMPLE_RATE, audioContext: context});
+    const options = {encoding: SOUND_ENCODING, channels: CHANNELS, sampleRate: SAMPLE_RATE, audioContext: context};
+    const processor = new PcmProcessor(options); // NOSONAR javascript:S1523 a class of the page script under test
     return {processor, context};
 };
 

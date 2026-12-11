@@ -25,13 +25,13 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 final class StripAnchor {
 
   // the fields and the stream, one symbol each after the signature
-  private static final int COLUMN = 8;
-  private static final int ROW = 9;
-  private static final int COLUMNS = 10;
-  private static final int ROWS = 11;
-  private static final int FACING = 12;
-  private static final int STREAM_LOW = 13;
-  private static final int STREAM_HIGH = 14;
+  private static final int COLUMN_SYMBOL = 8;
+  private static final int ROW_SYMBOL = 9;
+  private static final int COLUMNS_SYMBOL = 10;
+  private static final int ROWS_SYMBOL = 11;
+  private static final int FACING_SYMBOL = 12;
+  private static final int STREAM_LOW_SYMBOL = 13;
+  private static final int STREAM_HIGH_SYMBOL = 14;
 
   private final int column;
   private final int row;
@@ -81,13 +81,13 @@ final class StripAnchor {
 
   // colors of a map Mcv2Maps.isAnchor accepted
   static StripAnchor from(final byte[] colors, final float cornerX, final float cornerY, final float cornerZ) {
-    final int column = Mcv2Maps.symbol(colors, COLUMN);
-    final int row = Mcv2Maps.symbol(colors, ROW);
-    final int columns = Mcv2Maps.symbol(colors, COLUMNS);
-    final int rows = Mcv2Maps.symbol(colors, ROWS);
-    final int facing = Mcv2Maps.symbol(colors, FACING);
-    final long streamLow = Mcv2Maps.symbol(colors, STREAM_LOW);
-    final long streamHigh = Mcv2Maps.symbol(colors, STREAM_HIGH);
+    final int column = Mcv2Maps.symbol(colors, COLUMN_SYMBOL);
+    final int row = Mcv2Maps.symbol(colors, ROW_SYMBOL);
+    final int columns = Mcv2Maps.symbol(colors, COLUMNS_SYMBOL);
+    final int rows = Mcv2Maps.symbol(colors, ROWS_SYMBOL);
+    final int facing = Mcv2Maps.symbol(colors, FACING_SYMBOL);
+    final long streamLow = Mcv2Maps.symbol(colors, STREAM_LOW_SYMBOL);
+    final long streamHigh = Mcv2Maps.symbol(colors, STREAM_HIGH_SYMBOL);
     final long stream = streamLow | (streamHigh << Mcv2Maps.SYMBOL_BITS);
     return new StripAnchor(column, row, columns, rows, facing, stream, cornerX, cornerY, cornerZ);
   }

@@ -80,6 +80,8 @@ final class NullDisplay implements AutoCloseable {
 
   static final int COOKIE_BYTES = 16;
 
+  private static final SecureRandom RANDOM = new SecureRandom();
+
   static final int CREATE_WINDOW = 1;
   static final int GET_WINDOW_ATTRIBUTES = 3;
   static final int GET_GEOMETRY = 14;
@@ -414,9 +416,8 @@ final class NullDisplay implements AutoCloseable {
 
   @VisibleForTesting
   static byte[] createCookie() {
-    final SecureRandom random = new SecureRandom();
     final byte[] cookie = new byte[COOKIE_BYTES];
-    random.nextBytes(cookie);
+    RANDOM.nextBytes(cookie);
 
     return cookie;
   }

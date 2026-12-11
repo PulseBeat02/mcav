@@ -29,6 +29,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class Mcv2Trees {
 
+  @SuppressWarnings("java:S1872") // TreeNode is private to Mcv2, so only its name finds it
   private static final Class<?> TREE = Arrays.stream(Mcv2.class.getDeclaredClasses())
     .filter(type -> type.getSimpleName().equals("TreeNode"))
     .findFirst()

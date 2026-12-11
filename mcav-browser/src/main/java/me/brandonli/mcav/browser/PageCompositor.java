@@ -158,7 +158,7 @@ final class PageCompositor implements MCAVOffscreenBrowser.PaintListener {
     }
   }
 
-  private void signalPaint() {
+  private synchronized void signalPaint() {
     this.paintsSinceSent++;
     this.notifyAll();
   }
@@ -263,6 +263,6 @@ final class PageCompositor implements MCAVOffscreenBrowser.PaintListener {
   }
 
   // a private tuple that is never compared or hashed, so its array component needs no deep equality
-  @SuppressWarnings("ArrayRecordComponent")
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" })
   private record Popup(Rectangle bounds, byte[] pixels) {}
 }

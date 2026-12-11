@@ -305,7 +305,7 @@ class DevToolsInputTest {
 
   @Test
   void shouldSendTheScriptThatOpensWindowsInPlaceAsOneJsonString() throws Exception {
-    ScriptAssertions.execute(OPEN_WINDOWS_SCRIPT_FILE, DevToolsInput.OPEN_IN_PLACE_SCRIPT);
+    ScriptAssertions.assertScriptPasses(OPEN_WINDOWS_SCRIPT_FILE, DevToolsInput.OPEN_IN_PLACE_SCRIPT);
     final List<DevToolsInput.DevToolsCall> calls = DevToolsInput.openWindowsInPlace();
     final int callCount = calls.size();
     assertEquals(2, callCount);

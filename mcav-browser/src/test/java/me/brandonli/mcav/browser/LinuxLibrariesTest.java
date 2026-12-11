@@ -391,7 +391,7 @@ class LinuxLibrariesTest {
     final LinuxLibraries libraries = new LinuxLibraries(
       this.folder,
       (uri, destination, sha256, size) -> {},
-      LinuxLibraries.MIRRORS,
+      LinuxLibraries.PACKAGE_MIRRORS,
       LinuxLibraries.readResource(LinuxLibraries.class.getClassLoader())
     );
     for (final String platform : List.of(PLATFORM, ARM_PLATFORM)) {
@@ -426,7 +426,7 @@ class LinuxLibrariesTest {
     }
 
     final List<String> expectedMirrors = List.of("https://archive.debian.org/debian/", "https://deb.debian.org/debian/");
-    assertEquals(expectedMirrors, LinuxLibraries.MIRRORS);
+    assertEquals(expectedMirrors, LinuxLibraries.PACKAGE_MIRRORS);
   }
 
   @Test

@@ -321,7 +321,8 @@ const loadPage = (permission = PERMISSION_GRANTED) => {
         startMetadataRefresh: doNothing, stopMetadataRefresh: doNothing, startHeartbeat: doNothing, stopHeartbeat: doNothing,
         reportCloseFailure: doNothing,
     });
-    const page = vm.runInContext(buildCallbackScript(), context, {filename: PAGE.pathname});
+    const script = buildCallbackScript();
+    const page = vm.runInContext(script, context, {filename: PAGE.pathname}); // NOSONAR javascript:S1523 the page script under test
     context.connectRef.current = page.connectWebSocket;
 
     return {

@@ -68,7 +68,7 @@ import me.brandonli.mcav.utils.os.Platform;
 public final class DebianProgramInstaller implements Installer {
 
   private static final Pattern FOLDER_NAME = Pattern.compile("[\\w+-][\\w.+-]*");
-  private static final Pattern TREE = Pattern.compile("[\\w+-][\\w.+-]*(/[\\w+-][\\w.+-]*)*");
+  private static final Pattern TREE = Pattern.compile("[\\w+-][\\w.+-]*(/[\\w+-][\\w.+-]*)*+");
 
   private final DebianInstallation installation;
 

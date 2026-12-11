@@ -305,6 +305,7 @@ public final class SimpleResourcePack {
 
   // temporary files are owner-only and keep that mode after the move
   @VisibleForTesting
+  @SuppressWarnings("java:S2612") // a separate web server may serve the pack
   static void makeReadable(final @Nullable PosixFileAttributeView view) throws IOException {
     if (view == null) {
       return;

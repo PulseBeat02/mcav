@@ -229,7 +229,7 @@ final class InstallationManagerTest {
   void shouldUseTheRepositoriesOfTheLibraryAndItsDependencies() {
     final List<String> ids = new ArrayList<>();
     final List<String> urls = new ArrayList<>();
-    for (final RemoteRepository remote : InstallationManager.REPOSITORIES) {
+    for (final RemoteRepository remote : InstallationManager.DEFAULT_REPOSITORIES) {
       final String id = remote.getId();
       final String url = remote.getUrl();
       final String layout = remote.getContentType();
@@ -253,7 +253,7 @@ final class InstallationManagerTest {
   @Test
   void shouldFailOnBadChecksumsAndCheckForUpdatesDailyInEveryRepository() {
     final RemoteRepository created = InstallationManager.createRepository(TEST_REPOSITORY_ID, "file:///repository/");
-    final List<RemoteRepository> repositories = new ArrayList<>(InstallationManager.REPOSITORIES);
+    final List<RemoteRepository> repositories = new ArrayList<>(InstallationManager.DEFAULT_REPOSITORIES);
     repositories.add(created);
     for (final RemoteRepository remote : repositories) {
       final RepositoryPolicy releases = remote.getPolicy(false);

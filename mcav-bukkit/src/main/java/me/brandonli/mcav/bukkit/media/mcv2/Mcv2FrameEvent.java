@@ -91,7 +91,7 @@ final class Mcv2FrameEvent extends Event {
   @Label("Fingerprint")
   String fingerprint = "";
 
-  static String fingerprint(final byte[] pictureBytes, final int width, final int height) {
+  static String computeFingerprint(final byte[] pictureBytes, final int width, final int height) {
     final StringBuilder builder = new StringBuilder(HEXADECIMAL_DIGITS_PER_BYTE * FINGERPRINT_PIXELS);
 
     final int center = Mcv2Decoder.ROOT_SIZE / CENTER_DIVISOR;

@@ -61,15 +61,20 @@ final class ArchiveExtractor {
 
   private static final long MAXIMUM_TOTAL_BYTES = 2L * 1024 * 1024 * 1024;
 
+  @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE = PosixFilePermissions.fromString("rwxr-xr-x");
+
+  @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> REGULAR = PosixFilePermissions.fromString("rw-r--r--");
+
+  @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> FOLDER = PosixFilePermissions.fromString("rwxr-xr-x");
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ArchiveExtractor.class);
 
   private static final String NAME_NOT_ALLOWED = "Archive entry name %s is not allowed!";
 
-  private static final int EXECUTE_BITS = 0111;
+  private static final int EXECUTE_BITS = 0_111;
 
   private static final int BUFFER_BYTES = 64 * 1024;
 

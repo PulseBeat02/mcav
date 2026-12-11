@@ -74,8 +74,8 @@ public final class VernacularVncPlayer implements VncPlayer {
   private static final int LEFT_BUTTON = 1;
   private static final int RIGHT_BUTTON = 3;
 
-  private static final boolean PRESSED = true;
-  private static final boolean RELEASED = false;
+  private static final boolean DOWN = true;
+  private static final boolean UP = false;
 
   private static final boolean DO_NOT_INTERRUPT = false;
 
@@ -674,8 +674,8 @@ public final class VernacularVncPlayer implements VncPlayer {
       case LEFT -> () -> vncClient.click(LEFT_BUTTON);
       case RIGHT -> () -> vncClient.click(RIGHT_BUTTON);
       case DOUBLE -> () -> this.doubleClick(vncClient);
-      case HOLD -> () -> vncClient.updateMouseButton(LEFT_BUTTON, PRESSED);
-      case RELEASE -> () -> vncClient.updateMouseButton(LEFT_BUTTON, RELEASED);
+      case HOLD -> () -> vncClient.updateMouseButton(LEFT_BUTTON, DOWN);
+      case RELEASE -> () -> vncClient.updateMouseButton(LEFT_BUTTON, UP);
     };
   }
 
@@ -716,8 +716,8 @@ public final class VernacularVncPlayer implements VncPlayer {
   }
 
   private void pressKey(final VernacularClient vncClient, final int code) {
-    vncClient.updateKey(code, PRESSED);
-    vncClient.updateKey(code, RELEASED);
+    vncClient.updateKey(code, DOWN);
+    vncClient.updateKey(code, UP);
   }
 
   private @Nullable VernacularClient getConnectedClient() {

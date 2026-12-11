@@ -101,7 +101,8 @@ const loadPage = server => {
         fetch: path => server.fetch(path),
         console: {error: (...report) => errors.push(report)},
     });
-    const page = vm.runInContext(buildMediaInformationScript(), context, {filename: PAGE.pathname});
+    const script = buildMediaInformationScript();
+    const page = vm.runInContext(script, context, {filename: PAGE.pathname}); // NOSONAR javascript:S1523 the page script under test
     return {...page, reportedErrors: () => errors};
 };
 

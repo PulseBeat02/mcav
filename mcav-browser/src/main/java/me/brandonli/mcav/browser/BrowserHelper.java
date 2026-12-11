@@ -320,6 +320,7 @@ public final class BrowserHelper {
     }
   }
 
+  @SuppressWarnings("java:S2445") // every writer locks this one shared stream
   private void sendNextDamage(final DataOutputStream output, final byte[] buffer) throws InterruptedException, IOException {
     final FrameRegion region = this.compositor.takeDamage(buffer, TAKE_TIMEOUT_MILLISECONDS);
     if (region == null) {

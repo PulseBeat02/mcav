@@ -206,6 +206,7 @@ final class QemuAudioProtocol {
     return (byte) (reversed >>> REVERSED_BYTE_SHIFT);
   }
 
+  @SuppressWarnings({ "java:S5547", "java:S3329" }) // VNC authentication of the RFB protocol is DES with a zero IV
   private static byte[] encrypt(final byte[] challenge, final byte[] key) throws GeneralSecurityException {
     final Cipher cipher = Cipher.getInstance(CIPHER);
     final SecretKeySpec secret = new SecretKeySpec(key, KEY_ALGORITHM);

@@ -1060,7 +1060,7 @@ public final class Mcv2Result implements FunctionalVideoFilter {
     event.behind = (int) (after[BEHIND] - before[BEHIND]);
     event.waiting = (int) (after[UNDECODABLE] - before[UNDECODABLE]);
     event.backlog = backlog;
-    event.fingerprint = Mcv2FrameEvent.fingerprint(delivery.source.pictureBytes, delivery.source.width, delivery.source.height);
+    event.fingerprint = Mcv2FrameEvent.computeFingerprint(delivery.source.pictureBytes, delivery.source.width, delivery.source.height);
     event.commit();
   }
 
