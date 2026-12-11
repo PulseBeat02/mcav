@@ -2118,7 +2118,7 @@ public final class Mcv2 {
     }
   }
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record FrameRequest(
     byte[] sourcePixels,
     int width,
@@ -2130,10 +2130,10 @@ public final class Mcv2 {
     Mcv2FrameKind planned
   ) {}
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record LimitedSearch(SearchResult searched, byte[] data, double lambda) {}
 
-  @SuppressWarnings("ArrayRecordComponent") // never compared or hashed, so the array needs no deep equality
+  @SuppressWarnings({ "ArrayRecordComponent", "java:S6218" }) // never compared or hashed, so the array needs no deep equality
   private record Descent(FrameState frame, BlockCoder[] coders, double fineThreshold) {}
 
   private record Choice(TreeNode node, double cost, int leaves) {}
