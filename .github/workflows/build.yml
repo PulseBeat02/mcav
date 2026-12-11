@@ -549,7 +549,7 @@ jobs:
 
   property:
     name: Property tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
 
@@ -579,7 +579,7 @@ jobs:
 
   jcstress:
     name: Concurrency tests ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -611,7 +611,7 @@ jobs:
 
   fuzz:
     name: Fuzz ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -721,7 +721,7 @@ jobs:
 
   e2e:
     name: End-to-end test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
 
