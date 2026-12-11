@@ -53,7 +53,7 @@ final class JcefNatives {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JcefNatives.class);
 
-  private static final String REPOSITORY = "https://repo.maven.apache.org/maven2/me/friwi/";
+  private static final String DEFAULT_REPOSITORY = "https://repo.maven.apache.org/maven2/me/friwi/";
   private static final String ARCHIVE_SUFFIX = ".tar.gz";
 
   private static final String CACHE_FOLDER = "jcef";
@@ -79,7 +79,7 @@ final class JcefNatives {
   private final ArchiveExtractor extractor;
 
   JcefNatives() {
-    this(defaultFolder(), HttpDownloader::download, REPOSITORY, new ArchiveExtractor());
+    this(defaultFolder(), HttpDownloader::download, DEFAULT_REPOSITORY, new ArchiveExtractor());
   }
 
   @VisibleForTesting
