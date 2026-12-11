@@ -130,7 +130,7 @@ public final class UrlParseDump {
   @SerializedName("upload_date")
   private final @Nullable String uploadDate;
 
-  private final int timestamp;
+  private final long timestamp;
 
   private final @Nullable String availability;
 
@@ -306,7 +306,7 @@ public final class UrlParseDump {
     this.uploaderId = fields.uploaderId();
     this.uploaderUrl = fields.uploaderUrl();
     this.uploadDate = fields.uploadDate();
-    this.timestamp = Objects.requireNonNullElse(fields.timestamp(), 0);
+    this.timestamp = Objects.requireNonNullElse(fields.timestamp(), 0L);
     this.availability = fields.availability();
     this.originalUrl = fields.originalUrl();
     this.webpageUrlBasename = fields.webpageUrlBasename();
@@ -392,7 +392,7 @@ public final class UrlParseDump {
     this.uploaderId = null;
     this.uploaderUrl = null;
     this.uploadDate = null;
-    this.timestamp = 0;
+    this.timestamp = 0L;
     this.availability = null;
     this.originalUrl = null;
     this.webpageUrlBasename = null;
@@ -839,7 +839,7 @@ public final class UrlParseDump {
    * @return the upload time in seconds since the Unix epoch, or zero if unknown
    * @since 1.0.0
    */
-  public int getTimestamp() {
+  public long getTimestamp() {
     return this.timestamp;
   }
 
@@ -1728,7 +1728,7 @@ public final class UrlParseDump {
     @SerializedName("uploader_id") @Nullable String uploaderId,
     @SerializedName("uploader_url") @Nullable String uploaderUrl,
     @SerializedName("upload_date") @Nullable String uploadDate,
-    @Nullable Integer timestamp,
+    @Nullable Long timestamp,
     @Nullable String availability,
     @SerializedName("original_url") @Nullable String originalUrl,
     @SerializedName("webpage_url_basename") @Nullable String webpageUrlBasename,
