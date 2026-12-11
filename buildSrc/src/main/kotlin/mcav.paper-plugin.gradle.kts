@@ -46,8 +46,6 @@ val junitJupiterAlias: String = "junit-jupiter"
 val gsonAlias: String = "gson"
 val junitLauncherAlias: String = "junit-platform-launcher"
 val voiceChatAlias: String = "voicechat-plugin"
-val sparkAlias: String = "spark"
-val sparkBuildAlias: String = "spark-build"
 
 val snapshotSuffix: String = "-SNAPSHOT"
 val minecraftVersionPrefix: String = "-v"
@@ -101,8 +99,6 @@ val javaProperty: String = "mcav.e2e.java"
 
 val legacyFormattingWarningProperty: String = "net.kyori.adventure.text.warnWhenLegacyFormattingDetected"
 val voiceChatModrinthProject: String = "simple-voice-chat"
-val sparkJobUrl: String = "https://ci.lucko.me/job/spark"
-val sparkArtifactPath: String = "artifact/spark-bukkit/build/libs"
 
 val minecraftVersion: String = CatalogUtils.versionOf(libs, minecraftAlias)
 val voiceChatVersion: String = CatalogUtils.versionOf(libs, voiceChatAlias)
@@ -225,10 +221,6 @@ tasks.runServer {
     this.systemProperty(legacyFormattingWarningProperty, false)
     this.downloadPlugins {
         this.modrinth(voiceChatModrinthProject, voiceChatVersion)
-
-        val sparkVersion: String = CatalogUtils.versionOf(libs, sparkAlias)
-        val sparkBuild: String = CatalogUtils.versionOf(libs, sparkBuildAlias)
-        this.url("$sparkJobUrl/$sparkBuild/$sparkArtifactPath/spark-$sparkVersion-bukkit.jar")
     }
 }
 

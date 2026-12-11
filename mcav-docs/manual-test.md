@@ -35,8 +35,7 @@ From the repository root:
 
 The task selects Paper build 49 from the catalog's `paper = "26.3.build.49-alpha"`. run-task verifies the digest
 returned by the Paper API; the repository supplies no expected server digest. It also downloads Simple Voice Chat
-`bukkit-2.6.24` and Spark `1.10.187`/build `539`. Spark uses the existing URL download without a repository-pinned
-digest.
+`bukkit-2.6.24`. Paper bundles the spark profiler, so `/spark` works without a separate download.
 
 The first start takes several minutes: it downloads Paper, then the plugin asks Gremlin to download the MCAV modules,
 the JavaCV natives, VLC and yt-dlp. Wait for `Done (…)! For help, type "help"` and, just before it,
