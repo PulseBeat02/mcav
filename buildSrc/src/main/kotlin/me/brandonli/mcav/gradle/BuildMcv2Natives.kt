@@ -353,7 +353,7 @@ abstract class BuildMcv2Natives : DefaultTask() {
             val siblings: List<File> = this.listDirectory(library.parentFile)
             val importLibraries: List<File> = siblings.filter { it.extension == IMPORT_LIBRARY_EXTENSION }
             for (importLibrary in importLibraries) {
-                importLibrary.delete()
+                Files.delete(importLibrary.toPath())
             }
         }
 
