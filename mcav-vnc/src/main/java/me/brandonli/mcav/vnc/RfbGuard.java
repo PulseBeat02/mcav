@@ -359,7 +359,7 @@ final class RfbGuard {
     }
 
     private int skipFrom(final int at, final int end) {
-      final long taken = Math.min(this.skip, end - at);
+      final long taken = Math.min(this.skip, (long) end - at);
       this.skip -= taken;
 
       if (this.skip == 0) {
@@ -957,7 +957,7 @@ final class RfbGuard {
     }
 
     private int skipFrom(final int at, final int end) {
-      final long taken = Math.min(this.skip, end - at);
+      final long taken = Math.min(this.skip, (long) end - at);
       this.skip -= taken;
 
       if (this.skip == 0) {
