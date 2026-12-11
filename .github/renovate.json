@@ -35,11 +35,11 @@
       "allowedVersions": "<25.0.0"
     },
     {
-      "description": "The build runs pnpm through Node's corepack, which cannot start pnpm 12 because its package has no bin/pnpm.cjs; raise this once corepack can",
+      "description": "pnpm 11 reads settings only from pnpm-workspace.yaml and replaces onlyBuiltDependencies with allowBuilds, which the website's package.json still uses, and Node's corepack cannot start pnpm 12 because its package has no bin/pnpm.cjs; raise this once the settings move and corepack can",
       "matchPackageNames": [
         "pnpm"
       ],
-      "allowedVersions": "<12.0.0"
+      "allowedVersions": "<11.0.0"
     },
     {
       "description": "mcav-installer shades and relocates the Maven resolver, so its packages are rewritten at build time; a bump that moves or adds packages silently escapes the relocation list, which an auto-merged pull request would not catch. The resolver's version is in the version catalog, so its updates are matched by package and raised by hand.",
