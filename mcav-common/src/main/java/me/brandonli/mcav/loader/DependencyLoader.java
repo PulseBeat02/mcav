@@ -97,6 +97,7 @@ public final class DependencyLoader {
 
   private final Set<Capability> capabilities;
   private final Map<Capability, Object> preparations;
+  @SuppressWarnings("java:S1845") // LOGGER is the default of this injected logger
   private final Logger logger;
   private final Predicate<String> systemLibraries;
   private final Supplier<DebianLibraryInstaller> gtk2Installers;
