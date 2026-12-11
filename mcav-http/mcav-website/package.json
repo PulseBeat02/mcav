@@ -10,7 +10,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
   },
   "dependencies": {
-    "next": "16.4.5",
+    "next": "16.5.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
