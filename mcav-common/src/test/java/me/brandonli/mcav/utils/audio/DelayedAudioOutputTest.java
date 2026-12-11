@@ -803,6 +803,8 @@ class DelayedAudioOutputTest {
     thread.join(JOIN_MILLISECONDS);
     final boolean interruptedAlive = thread.isAlive();
     assertFalse(interruptedAlive);
+    final boolean interruptKept = thread.isInterrupted();
+    assertTrue(interruptKept);
 
     final DelayedAudioOutput live = start(() -> this.step, (message, failure) -> this.failures.add(message));
     this.blocking = true;

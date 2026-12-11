@@ -113,6 +113,8 @@ final class NativeHeapTrimmerTest {
 
     final boolean alive = thread.isAlive();
     assertFalse(alive, "closing waits for the thread to end");
+    final boolean interrupted = thread.isInterrupted();
+    assertTrue(interrupted, "the ended thread keeps the interrupt that stopped it");
   }
 
   @Test

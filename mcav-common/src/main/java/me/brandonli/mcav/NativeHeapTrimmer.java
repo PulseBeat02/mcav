@@ -121,6 +121,9 @@ final class NativeHeapTrimmer {
       try {
         Thread.sleep(this.interval);
       } catch (final InterruptedException exception) {
+        final Thread current = Thread.currentThread();
+        current.interrupt();
+
         return;
       }
       try {

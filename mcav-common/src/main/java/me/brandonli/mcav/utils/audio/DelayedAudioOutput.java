@@ -377,6 +377,8 @@ public final class DelayedAudioOutput implements AutoCloseable {
       }
     } catch (final InterruptedException exception) {
       // nothing interrupts the thread but a test; it ends like a closed output
+      final Thread current = Thread.currentThread();
+      current.interrupt();
     }
   }
 
