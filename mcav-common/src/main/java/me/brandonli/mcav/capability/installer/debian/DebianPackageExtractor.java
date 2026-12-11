@@ -134,7 +134,7 @@ public final class DebianPackageExtractor {
   static final String LEGACY_LIBRARY_TREE = "lib";
   private static final List<String> LIBRARY_TREES = List.of(LIBRARY_TREE, LEGACY_LIBRARY_TREE);
 
-  private static final int EXECUTE_BITS = 0111;
+  private static final int EXECUTE_BITS = 0_111;
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes
   private static final Set<PosixFilePermission> EXECUTABLE = PosixFilePermissions.fromString("rwxr-xr-x");
   @SuppressWarnings("java:S2612") // anyone may read, only the owner writes

@@ -72,7 +72,7 @@ final class ArchiveExtractor {
 
   private static final String NAME_NOT_ALLOWED = "Archive entry name %s is not allowed!";
 
-  private static final int EXECUTE_BITS = 0111;
+  private static final int EXECUTE_BITS = 0_111;
 
   private static final int BUFFER_BYTES = 64 * 1024;
 
