@@ -460,7 +460,7 @@ class PageAudioTest {
 
   @Test
   void shouldTakeTheBindingAwayInTheScriptAndSendWhatThePagePlays() throws Exception {
-    ScriptAssertions.execute(PAGE_AUDIO_SCRIPT_FILE, PageAudio.SCRIPT);
+    ScriptAssertions.assertScriptPasses(PAGE_AUDIO_SCRIPT_FILE, PageAudio.SCRIPT);
   }
 
   @Test

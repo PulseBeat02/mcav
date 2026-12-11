@@ -46,7 +46,7 @@ final class ScriptAssertions {
 
   private ScriptAssertions() {}
 
-  static void execute(final String resource, final String script) throws IOException, InterruptedException {
+  static void assertScriptPasses(final String resource, final String script) throws IOException, InterruptedException {
     final String fixture;
     try (final InputStream input = requireNonNull(ScriptAssertions.class.getResourceAsStream(SCRIPTS_DIRECTORY + resource))) {
       fixture = new String(input.readAllBytes(), StandardCharsets.UTF_8);
