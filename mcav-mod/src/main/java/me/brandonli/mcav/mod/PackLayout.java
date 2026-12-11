@@ -39,6 +39,7 @@ final class PackLayout {
 
   private static final int MAXIMUM_SCREENS = 8;
   private static final int MAXIMUM_SLOTS = 8;
+  private static final long MAXIMUM_FIRST_SLOT = (long) MAXIMUM_SCREENS * MAXIMUM_SLOTS;
   private static final long MAXIMUM_STREAM = 0xFFFF_FFFFL;
 
   private static final Pattern SCREENS = Pattern.compile("const int MCV2_SCREENS = (\\d{1,2});");
@@ -90,13 +91,7 @@ final class PackLayout {
 
     final long @Nullable [] streams = parseNumbers(packConstants, STREAMS_DECLARATION, count, UNSIGNED, MAXIMUM_STREAM);
     final long @Nullable [] slots = parseNumbers(packConstants, SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
-    final long @Nullable [] firstSlots = parseNumbers(
-      packConstants,
-      FIRST_SLOTS_DECLARATION,
-      count,
-      SIGNED,
-      MAXIMUM_SCREENS * MAXIMUM_SLOTS
-    );
+    final long @Nullable [] firstSlots = parseNumbers(packConstants, FIRST_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_FIRST_SLOT);
     final long @Nullable [] keySlots = parseNumbers(packConstants, KEY_SLOTS_DECLARATION, count, SIGNED, MAXIMUM_SLOTS);
     if (streams == null || slots == null || firstSlots == null || keySlots == null) {
       return Optional.empty();
