@@ -24,7 +24,7 @@
     "tailwindcss": "^4",
     "typescript": "~6.0.3"
   },
-  "packageManager": "pnpm@10.26.1",
+  "packageManager": "pnpm@10.34.10",
   "pnpm": {
     "onlyBuiltDependencies": [
       "unrs-resolver"
