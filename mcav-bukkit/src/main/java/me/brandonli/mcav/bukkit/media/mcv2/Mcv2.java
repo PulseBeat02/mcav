@@ -4269,6 +4269,7 @@ public final class Mcv2 {
 
     private static final int PROCESSORS_PER_DEFAULT_THREAD = 2;
 
+    @SuppressWarnings("java:S3014") // the group caps the priority of every worker the pool starts
     private static final ThreadGroup GROUP = lowPriorityGroup();
 
     private static @Nullable Pool shared;
@@ -4354,6 +4355,7 @@ public final class Mcv2 {
       return thread;
     }
 
+    @SuppressWarnings("java:S3014") // the group caps the priority of every worker the pool starts
     private static ThreadGroup lowPriorityGroup() {
       final ThreadGroup group = new ThreadGroup(THREAD_GROUP_NAME);
       group.setMaxPriority(Thread.MIN_PRIORITY);
