@@ -49,7 +49,7 @@ const collectFiles = (path: string, files: string[]): void => {
     }
 
     const names: string[] = readdirSync(path);
-    names.sort();
+    names.sort(); // NOSONAR typescript:S2871 code unit order is the same on every machine
     for (const name of names) {
         const child: string = join(path, name);
         collectFiles(child, files);
