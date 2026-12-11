@@ -46,6 +46,8 @@ public final class UniformNoiseDither extends AbstractDitherAlgorithm implements
   private static final int MAXIMUM_WEIGHT = 255;
 
   private final int weight;
+
+  @SuppressWarnings("java:S5164") // every thread keeps its generator while the algorithm lives
   private final ThreadLocal<@Nullable RandomNumberProvider> providers;
 
   /**
