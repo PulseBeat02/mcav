@@ -28,6 +28,20 @@
       "allowedVersions": "<10.0.0"
     },
     {
+      "description": "@types/node follows the Node.js version that the build runs, node in the version catalog; raise this together with it",
+      "matchPackageNames": [
+        "@types/node"
+      ],
+      "allowedVersions": "<25.0.0"
+    },
+    {
+      "description": "The build runs pnpm through Node's corepack, which cannot start pnpm 12 because its package has no bin/pnpm.cjs; raise this once corepack can",
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "allowedVersions": "<12.0.0"
+    },
+    {
       "description": "mcav-installer shades and relocates the Maven resolver, so its packages are rewritten at build time; a bump that moves or adds packages silently escapes the relocation list, which an auto-merged pull request would not catch. The resolver's version is in the version catalog, so its updates are matched by package and raised by hand.",
       "matchPackageNames": [
         "org.apache.maven.resolver:*"
