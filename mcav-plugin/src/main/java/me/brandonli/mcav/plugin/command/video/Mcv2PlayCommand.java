@@ -57,6 +57,7 @@ import me.brandonli.mcav.plugin.command.SuggestionProvider;
 import me.brandonli.mcav.plugin.listener.OnlinePlayers;
 import me.brandonli.mcav.plugin.locale.Message;
 import me.brandonli.mcav.plugin.utils.ArgumentUtils;
+import me.brandonli.mcav.plugin.utils.PackCodec;
 import me.brandonli.mcav.plugin.utils.TaskUtils;
 import me.brandonli.mcav.utils.SourceUtils;
 import me.brandonli.mcav.utils.immutable.Pair;
@@ -83,6 +84,9 @@ import org.incendo.cloud.bukkit.data.MultiplePlayerSelector;
  * server up for seconds, and open the screen on the main thread once it is read.
  * {@code /mcav mcv2 encode} makes such a stream from a video file ahead of time, the path for a server too small to
  * encode while a video plays, and {@code /mcav mcv2 cancel} stops it.
+ *
+ * <p>Every command refuses, and says why, while the server hosts the MCV3 pack, which {@code mcv2.pack.codec} in
+ * {@code config.yml} decides when the server starts.
  *
  * <p>Stream files are kept in the {@code mcv2} folder of the plugin's data folder: a command names a file inside it,
  * and a name that leads out of it, absolute or climbing with {@code ..}, is refused, so a command can neither read nor
@@ -265,6 +269,11 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     final String file,
     final Consumer<Mcv2Playback> start
   ) {
+    if (this.isUnavailable()) {
+      this.tellUnavailable(sender);
+      return;
+    }
+
     final Optional<Pair<Integer, Integer>> parsedBlocks = AbstractVideoCommand.parseScreenDimensions(sender, blockDimensions);
     final @Nullable Pair<Integer, Integer> blocks = parsedBlocks.orElse(null);
     if (blocks == null) {
@@ -276,6 +285,15 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     this.reads.execute(() ->
       TaskUtils.runOnMainThread(this.plugin, this.readStream(load, sender, playerSelector, blocks, mapId, file, start))
     );
+  }
+
+  private boolean isUnavailable() {
+    return this.plugin.isHosting(PackCodec.MCV3);
+  }
+
+  private void tellUnavailable(final CommandSender sender) {
+    final Component message = Message.MCV2_UNAVAILABLE.build();
+    sender.sendMessage(message);
   }
 
   private Runnable readStream(
@@ -419,6 +437,11 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
     @Argument(suggestions = SuggestionProvider.RESOLUTIONS) @Quoted final String resolution,
     final Mcv2Profile preset
   ) {
+    if (this.isUnavailable()) {
+      this.tellUnavailable(sender);
+      return;
+    }
+
     final @Nullable Pair<Integer, Integer> size = this.parseEncodeSize(sender, resolution);
     if (size == null) {
       return;
@@ -688,6 +711,11 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   @Permission("mcav.command.mcv2.encode")
   @CommandDescription("mcav.command.mcv2.cancel.info")
   public void cancel(final CommandSender sender) {
+    if (this.isUnavailable()) {
+      this.tellUnavailable(sender);
+      return;
+    }
+
     final @Nullable FileEncode running;
     // the encode stays the running one until its thread ends, since a new encode would write the partial file the cancelled one deletes
     synchronized (this) {
@@ -715,6 +743,11 @@ public final class Mcv2PlayCommand implements AnnotationCommandFeature {
   @Permission("mcav.command.mcv2.play")
   @CommandDescription("mcav.command.mcv2.stop.info")
   public void stop(final CommandSender sender) {
+    if (this.isUnavailable()) {
+      this.tellUnavailable(sender);
+      return;
+    }
+
     this.loads++;
     this.stop();
 

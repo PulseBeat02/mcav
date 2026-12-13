@@ -93,6 +93,12 @@ mcv2:
   # video size it does not decode yet starts; accepting a changed pack reloads a player's resources, a visible hitch.
   pack:
 
+    # Which codec's pack the server hosts, mcv2 or mcv3. The server hosts one pack: while it hosts mcv3, the /mcav mcv2
+    # commands refuse, and while it hosts mcv2, the /mcav mcv3 commands refuse. A change needs a restart, and any other
+    # value stops MCAV from starting. The three keys below serve whichever pack it is.
+    # Default is mcv2
+    codec: mcv2
+
     # Where the players download the pack from:
     #   injector - the Minecraft server's own port. Nothing to set up. It does NOT work behind a proxy such as
     #              Velocity or BungeeCord: the players' connections reach the proxy's port, not this server's.

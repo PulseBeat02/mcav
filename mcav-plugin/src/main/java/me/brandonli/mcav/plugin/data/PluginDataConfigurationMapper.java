@@ -38,6 +38,7 @@ import me.brandonli.mcav.plugin.locale.Locale;
 import me.brandonli.mcav.plugin.utils.IoUtils;
 import me.brandonli.mcav.plugin.utils.MapCodec;
 import me.brandonli.mcav.plugin.utils.Mcv2Hosting;
+import me.brandonli.mcav.plugin.utils.PackCodec;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -48,7 +49,8 @@ import org.yaml.snakeyaml.error.YAMLException;
 
 /**
  * Reads {@code config.yml} into typed settings. Missing values fall back to defaults instead of failing, but a
- * file that cannot be read or is not valid YAML fails, so a broken file never silently turns into the defaults.
+ * file that cannot be read or is not valid YAML fails, and so does a {@code mcv2.pack.codec} that names no codec, so a
+ * broken file never silently turns into the defaults.
  *
  * <p>This class is thread-safe: {@link #deserialize()} and the getters of the settings are synchronized.
  *
@@ -76,6 +78,7 @@ public final class PluginDataConfigurationMapper {
   private static final String MCV2_ENCODER_THREADS = "mcv2.encoder-threads";
   private static final String MCV2_NATIVE = "mcv2.native";
   private static final String MCV2_DEFAULT_CODEC = "mcv2.default-codec";
+  private static final String MCV2_PACK_CODEC = "mcv2.pack.codec";
   private static final String MCV2_PACK_HOSTING = "mcv2.pack.hosting";
   private static final String MCV2_PACK_HTTP_HOST = "mcv2.pack.http-host";
   private static final String MCV2_PACK_HTTP_PORT = "mcv2.pack.http-port";
@@ -132,6 +135,7 @@ public final class PluginDataConfigurationMapper {
   private int mcv2EncoderThreads;
   private String mcv2Native;
   private MapCodec mcv2DefaultCodec;
+  private PackCodec mcv2PackCodec;
   private Mcv2Hosting mcv2PackHosting;
   private String mcv2PackHttpHost;
   private int mcv2PackHttpPort;
@@ -159,6 +163,7 @@ public final class PluginDataConfigurationMapper {
     this.browserRefusedHosts = List.of();
     this.mcv2Native = Mcv2.NATIVE_AUTO;
     this.mcv2DefaultCodec = MapCodec.DITHER;
+    this.mcv2PackCodec = PackCodec.MCV2;
     this.mcv2PackHosting = Mcv2Hosting.INJECTOR;
     this.mcv2PackHttpHost = "";
     this.mcv2PackHttpPort = DEFAULT_PACK_HTTP_PORT;
@@ -168,11 +173,13 @@ public final class PluginDataConfigurationMapper {
   /**
    * Reads the configuration file, creating it from the bundled default first if it does not exist.
    *
-   * @throws UnreadableConfigurationException if the file cannot be read or is not valid YAML
+   * @throws UnreadableConfigurationException if the file cannot be read, is not valid YAML, or sets
+   *                                          {@code mcv2.pack.codec} to anything but {@code mcv2} or {@code mcv3}
    * @since 1.0.0
    */
   public synchronized void deserialize() {
     final FileConfiguration configuration = this.loadConfiguration();
+    final PackCodec packCodec = this.readPackCodec(configuration);
     final String language = this.getString(configuration, PLUGIN_LANGUAGE, DEFAULT_LOCALE);
     final Optional<Locale> foundLocale = Locale.fromString(language);
     this.locale = requireNonNull(foundLocale.orElse(Locale.EN_US)); // checker framework
@@ -187,6 +194,7 @@ public final class PluginDataConfigurationMapper {
     this.mcv2EncoderThreads = this.readEncoderThreads(configuration);
     this.mcv2Native = this.readNative(configuration);
     this.mcv2DefaultCodec = this.readChoice(configuration, MCV2_DEFAULT_CODEC, MapCodec.class, MapCodec.DITHER);
+    this.mcv2PackCodec = packCodec;
     this.mcv2PackHosting = this.readChoice(configuration, MCV2_PACK_HOSTING, Mcv2Hosting.class, Mcv2Hosting.INJECTOR);
     this.mcv2PackHttpHost = this.getString(configuration, MCV2_PACK_HTTP_HOST, "").strip();
     this.mcv2PackHttpPort = this.readPort(configuration, MCV2_PACK_HTTP_PORT, DEFAULT_PACK_HTTP_PORT);
@@ -255,6 +263,18 @@ public final class PluginDataConfigurationMapper {
     LOGGER.warn(INVALID_SETTING, key, value, fallback);
 
     return fallback;
+  }
+
+  private PackCodec readPackCodec(final FileConfiguration configuration) {
+    final String value = this.getString(configuration, MCV2_PACK_CODEC, PackCodec.MCV2.name());
+    for (final PackCodec codec : PackCodec.values()) {
+      if (codec.name().equalsIgnoreCase(value.strip())) {
+        return codec;
+      }
+    }
+
+    final String message = "Setting %s is \"%s\", which is neither mcv2 nor mcv3!".formatted(MCV2_PACK_CODEC, value);
+    throw new UnreadableConfigurationException(message);
   }
 
   private List<String> readRefusedHosts(final FileConfiguration configuration) {
@@ -522,6 +542,16 @@ public final class PluginDataConfigurationMapper {
    */
   public synchronized MapCodec getMcv2DefaultCodec() {
     return this.mcv2DefaultCodec;
+  }
+
+  /**
+   * Returns which codec's resource pack the server hosts.
+   *
+   * @return {@code mcv2.pack.codec}, MCV2 unless set
+   * @since 1.0.0
+   */
+  public synchronized PackCodec getMcv2PackCodec() {
+    return this.mcv2PackCodec;
   }
 
   /**

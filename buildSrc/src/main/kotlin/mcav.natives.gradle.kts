@@ -17,6 +17,7 @@
  */
 
 import me.brandonli.mcav.gradle.BuildMcv2Natives
+import me.brandonli.mcav.gradle.BuildMcv3Natives
 import me.brandonli.mcav.gradle.CatalogUtils
 import me.brandonli.mcav.gradle.ClangFormat
 import me.brandonli.mcav.gradle.DownloadToolArchive
@@ -49,6 +50,14 @@ val kernelsTestPath: String = "tests/mcv2/kernels_test"
 
 val nativeResourcesConfiguration: String = "mcv2NativeResources"
 val directoryArtifactType: String = "directory"
+
+val mcv3NativeSourcePath: String = "src/main/native/mcv3"
+val mcv3ZigCachePath: String = "tools/zig/mcv3-cache"
+val mcv3GeneratedNativesPath: String = "generated/mcv3-natives"
+val mcv3KernelsTestSourcePath: String = "src/test/native/mcv3/kernels_test.cpp"
+val mcv3KernelsTestPath: String = "tests/mcv3/kernels_test"
+
+val mcv3NativeResourcesConfiguration: String = "mcv3NativeResources"
 
 val linuxSystem: String = "linux"
 val glibcTargetSuffix: String = "linux-gnu.2.28"
@@ -169,6 +178,86 @@ val checkKernels: TaskProvider<Exec> = tasks.register<Exec>("checkMcv2Kernels") 
     }
 }
 
+val mcv3NativeSources: Directory = layout.projectDirectory.dir(mcv3NativeSourcePath)
+val buildMcv3Natives: TaskProvider<BuildMcv3Natives> = tasks.register<BuildMcv3Natives>("buildMcv3Natives") {
+    this.group = "build"
+    this.description = "Compiles MCV3's six native libraries from source"
+    this.sourcesDirectory = mcv3NativeSources
+    this.zigExecutable = selectedZig
+    this.zigVersion = pinnedZigVersion
+    this.toolchainChecksum = Tools.toolOverride(project, zigTool).map { zigOverrideChecksum }.orElse(zigChecksum)
+    this.outputDirectory = layout.buildDirectory.dir(mcv3GeneratedNativesPath)
+    this.cacheDirectory = layout.buildDirectory.dir(mcv3ZigCachePath)
+    this.processCount = gradle.startParameter.maxWorkerCount
+}
+
+sourceSets.main {
+    resources.srcDir(buildMcv3Natives)
+}
+
+val mcv3NativeResources: NamedDomainObjectProvider<Configuration> = configurations.register(mcv3NativeResourcesConfiguration) {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+artifacts.add(mcv3NativeResources.name, buildMcv3Natives.flatMap { it.outputDirectory }) {
+    builtBy(buildMcv3Natives)
+    type = directoryArtifactType
+}
+
+val mcv3FormattedSources: ConfigurableFileTree = fileTree(mcv3NativeSources) { include(nativeSourcePattern) }
+
+tasks.register<ClangFormat>("formatMcv3Natives") {
+    this.group = "formatting"
+    this.description = "Formats the MCV3 native sources with clang-format $pinnedClangFormatVersion"
+    this.sources.from(mcv3FormattedSources)
+    this.clangFormat = selectedClangFormat
+    this.clangFormatVersion = pinnedClangFormatVersion
+    this.rewrite = true
+}
+
+val checkMcv3NativesFormat: TaskProvider<ClangFormat> = tasks.register<ClangFormat>("checkMcv3NativesFormat") {
+    this.group = "verification"
+    this.description = "Checks that the MCV3 native sources are formatted with clang-format $pinnedClangFormatVersion"
+    this.sources.from(mcv3FormattedSources)
+    this.clangFormat = selectedClangFormat
+    this.clangFormatVersion = pinnedClangFormatVersion
+    this.rewrite = false
+}
+
+val mcv3KernelsLibraryPath: String = "mcav/mcv3/natives/linux-$architecture/libmcv3kernels.so"
+val mcv3KernelsTestSource: RegularFile = layout.projectDirectory.file(mcv3KernelsTestSourcePath)
+val mcv3KernelsTest: Provider<RegularFile> = layout.buildDirectory.file(mcv3KernelsTestPath)
+val mcv3KernelsLibrary: Provider<RegularFile> = buildMcv3Natives.flatMap { it.outputDirectory.file(mcv3KernelsLibraryPath) }
+
+val compileMcv3KernelsTest: TaskProvider<Exec> = tasks.register<Exec>("compileMcv3KernelsTest") {
+    this.group = "build"
+    this.description = "Compiles the MCV3 kernels' cross-level test against glibc 2.28"
+    this.onlyIf { system == linuxSystem }
+    this.inputs.file(selectedZig)
+    this.inputs.file(mcv3KernelsTestSource)
+    this.inputs.dir(mcv3NativeSources)
+    this.outputs.file(mcv3KernelsTest)
+    this.args("c++", "-target", "$architecture-$glibcTargetSuffix")
+    this.args(kernelsTestFlags)
+    this.args("-I${mcv3NativeSources.asFile.absolutePath}", mcv3KernelsTestSource.asFile.absolutePath)
+    this.args("-o", mcv3KernelsTest.get().asFile.absolutePath, "-ldl")
+    this.doFirst {
+        this@register.executable(selectedZig.get().asFile.absolutePath)
+    }
+}
+
+val checkMcv3Kernels: TaskProvider<Exec> = tasks.register<Exec>("checkMcv3Kernels") {
+    this.group = "verification"
+    this.description = "Checks that every kernel level this CPU allows computes what the scalar level computes"
+    this.onlyIf { system == linuxSystem }
+    this.dependsOn(compileMcv3KernelsTest)
+    this.inputs.file(mcv3KernelsLibrary)
+    this.executable(mcv3KernelsTest.get().asFile.absolutePath)
+    this.doFirst {
+        this@register.args(mcv3KernelsLibrary.get().asFile.absolutePath)
+    }
+}
+
 tasks.named("check") {
-    this.dependsOn(checkNativesFormat, checkKernels)
+    this.dependsOn(checkNativesFormat, checkKernels, checkMcv3NativesFormat, checkMcv3Kernels)
 }

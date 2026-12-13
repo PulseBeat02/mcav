@@ -1,0 +1,101 @@
+{
+ "source": "committed v3 conformance and edge streams",
+ "stream_id": 7,
+ "symbol_bits": 6,
+ "frames": [
+  {
+   "stream": "conformance/gameplay-default.mcs",
+   "frame": 0,
+   "pages": [
+    "b8641ba71bacd03138794d7f2de645bc05219fbbec41e2939225fd397ba65286"
+   ],
+   "lengths": [
+    11134
+   ],
+   "wire": 11154,
+   "wire_full": 16402
+  },
+  {
+   "stream": "conformance/gameplay-default.mcs",
+   "frame": 1,
+   "pages": [
+    "af37dfb09a15d9b612345902095512ecb60852651fbbf6d1e933cf93aca5c6f7"
+   ],
+   "lengths": [
+    8440
+   ],
+   "wire": 8466,
+   "wire_full": 16402
+  },
+  {
+   "stream": "conformance/gameplay-default.mcs",
+   "frame": 2,
+   "pages": [
+    "230c362a7e6bfd5bbfc0ca3ad216898a02a1b42b74f56d273c48dc667c9a269f"
+   ],
+   "lengths": [
+    5868
+   ],
+   "wire": 5906,
+   "wire_full": 16402
+  },
+  {
+   "stream": "conformance/gameplay-default.mcs",
+   "frame": 3,
+   "pages": [
+    "1192a6d1d7adc7ac793239b6db74d6da9b930921c4bb3db692affc6528a0d940"
+   ],
+   "lengths": [
+    5975
+   ],
+   "wire": 6034,
+   "wire_full": 16402
+  },
+  {
+   "stream": "edge/edge-directory.mcs",
+   "frame": 2,
+   "pages": [
+    "f18b82f4f372bec4061b1fa03b6163436053654395d45b8c7f0e48a103d4138d",
+    "684b562b0ff5c5d591a658d693b566b81d2dc27ae171e8934ac20953bdc8820c"
+   ],
+   "lengths": [
+    16384,
+    13362
+   ],
+   "wire": 29860,
+   "wire_full": 32804
+  },
+  {
+   "stream": "edge/edge-length-limit.mcs",
+   "frame": 0,
+   "pages": [
+    "3d080e79891215b082d444a9450b53aa2194a47a04a0d4da98833b64bac1ed49",
+    "028493c80a20aa4d68327d3ca4c37b28b8e8cb70d3395abdada38d110b311f5a",
+    "ae8564a3eb8c3904b7ba6bc028a1429098007245e1ad965757ba369a33a83441",
+    "f88f6a382952221a4f8b5c173916ddff7fd13c38b29e951d5cc1669de5b0231b",
+    "25d016a730459185cad203c23732bc03dfb48598e61166776e12666b508af3aa",
+    "3d499efa90aac6b0814799feca0aa7d2e5c9552c2c9ade0476cfd906d064719a",
+    "1a3defe3f8b0c4b3945bd2b3ef582bb427c19c5b9df8e3df20a9da80226a694d",
+    "74b36ad725dce7bba876f1b3cf8bfa6a9ddf816f14999e86aa914380ce8eee96",
+    "196cb7f18f7357d5994c1dd0bebade11469e653d270035ac7c12555d90454ce6",
+    "6b3fde8c6ecfb94df127b799980938daf40491204e895b7d56f759fd7d9e0fea",
+    "677f878e4da5d2ecefb2253709fb41da5ecb9154a35a0b3e4841cdea8d1720fd"
+   ],
+   "lengths": [
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    16384,
+    11391
+   ],
+   "wire": 175430,
+   "wire_full": 180422
+  }
+ ]
+}

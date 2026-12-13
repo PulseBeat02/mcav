@@ -124,6 +124,12 @@ final class AnnotationParserHandlerTest {
     "mcav mcv2 stop",
     "mcav mcv2 encode file output resolution preset",
     "mcav mcv2 cancel",
+    "mcav video mcv3 playerSelector playerType audioType videoResolution blockDimensions mapId preset ditheringAlgorithm ytdlpOptions mrl flags",
+    "mcav mcv3 play playerSelector blockDimensions mapId ticks file",
+    "mcav mcv3 stream playerSelector blockDimensions mapId framesPerSecond file",
+    "mcav mcv3 stop",
+    "mcav mcv3 encode file output resolution preset",
+    "mcav mcv3 cancel",
     "mcav browser interact",
     "mcav browser release",
     "mcav browser create playerSelector browserResolution nth blockDimensions mapId ditheringAlgorithm audioType url flags",
@@ -445,7 +451,7 @@ final class AnnotationParserHandlerTest {
       .toList();
 
     final int size = media.size();
-    assertEquals(11, size, String.valueOf(media));
+    assertEquals(12, size, String.valueOf(media));
 
     for (final String syntax : media) {
       final Command<CommandSender> command = this.commands.getCommand(syntax);

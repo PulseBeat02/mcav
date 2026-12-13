@@ -67,12 +67,14 @@ import me.brandonli.mcav.browser.BrowserModule;
 import me.brandonli.mcav.bukkit.BukkitModule;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Pool;
+import me.brandonli.mcav.bukkit.media.mcv3.Mcv3;
 import me.brandonli.mcav.bukkit.utils.versioning.ServerEnvironment;
 import me.brandonli.mcav.bukkit.utils.versioning.UnsupportedServerVersionException;
 import me.brandonli.mcav.plugin.audio.AudioProvider;
 import me.brandonli.mcav.plugin.command.AnnotationParserHandler;
 import me.brandonli.mcav.plugin.command.image.ImageManager;
 import me.brandonli.mcav.plugin.command.video.Mcv2Support;
+import me.brandonli.mcav.plugin.command.video.Mcv3Support;
 import me.brandonli.mcav.plugin.command.video.VideoPlayerManager;
 import me.brandonli.mcav.plugin.data.PluginDataConfigurationMapper;
 import me.brandonli.mcav.plugin.listener.JukeboxListener;
@@ -80,6 +82,7 @@ import me.brandonli.mcav.plugin.listener.OnlinePlayers;
 import me.brandonli.mcav.plugin.testing.TestCommandManager;
 import me.brandonli.mcav.plugin.testing.TestServer;
 import me.brandonli.mcav.plugin.utils.IoUtils;
+import me.brandonli.mcav.plugin.utils.PackCodec;
 import me.brandonli.mcav.vm.VmModule;
 import me.brandonli.mcav.voicechat.SvcModule;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -107,6 +110,12 @@ final class MCAVSandboxTest {
   private static final String CONFIGURATION_FILE_NAME = "config.yml";
   private static final String ISO_FOLDER_NAME = "iso";
   private static final String NATIVES_FOLDER_NAME = "natives";
+
+  private static final String MCV2_CODEC_LINE = "    codec: mcv2\n";
+  private static final String MCV3_CODEC_LINE = "    codec: mcv3\n";
+  private static final String UNKNOWN_CODEC_LINE = "    codec: vp9\n";
+
+  private static final String MCV3_ABSENT_MESSAGE = "The MCV3 support is only available while the plugin is enabled!";
 
   private static final String PLUGIN_CLASS_NAME = MCAVSandbox.class.getName();
 
@@ -376,7 +385,7 @@ final class MCAVSandboxTest {
   private void assertCommandsAndListenerRegistered() {
     final Set<String> syntaxes = this.commands.getSyntaxes();
     final int count = syntaxes.size();
-    assertEquals(39, count);
+    assertEquals(45, count);
 
     final PluginManager pluginManager = TestServer.getPluginManager();
     verify(pluginManager).registerEvents(any(JukeboxListener.class), eq(this.sandbox));
@@ -428,6 +437,218 @@ final class MCAVSandboxTest {
       this.sandbox.onDisable();
     } finally {
       Mcv2.installNatives(this.folder.resolve(NATIVES_FOLDER_NAME), "auto");
+    }
+  }
+
+  @Test
+  void shouldHostTheMcv2PackByDefault() {
+    try (
+      final MockedConstruction<Mcv2Support> mcv2Supports = Mockito.mockConstruction(Mcv2Support.class);
+      final MockedConstruction<Mcv3Support> mcv3Supports = Mockito.mockConstruction(Mcv3Support.class)
+    ) {
+      this.sandbox.onEnable();
+
+      final boolean hostingMcv2 = this.sandbox.isHosting(PackCodec.MCV2);
+      assertTrue(hostingMcv2);
+
+      final boolean hostingMcv3 = this.sandbox.isHosting(PackCodec.MCV3);
+      assertFalse(hostingMcv3);
+
+      final List<Mcv3Support> constructedMcv3 = mcv3Supports.constructed();
+      assertEquals(List.of(), constructedMcv3);
+
+      final Mcv2Support mcv2 = mcv2Supports.constructed().getFirst();
+      verify(mcv2).start();
+
+      final Mcv2Support support = this.sandbox.getMcv2Support();
+      assertSame(mcv2, support);
+
+      final IllegalStateException absent = assertThrows(IllegalStateException.class, this.sandbox::getMcv3Support);
+      final String message = absent.getMessage();
+      assertEquals(MCV3_ABSENT_MESSAGE, message);
+
+      this.sandbox.onDisable();
+      verify(mcv2).shutdown();
+    }
+  }
+
+  @Test
+  void shouldHostTheMcv3PackWhenTheConfigurationSaysSo() throws IOException {
+    this.changeConfiguration(MCV2_CODEC_LINE, MCV3_CODEC_LINE);
+    this.changeConfiguration("  native: auto\n", "  native: \"off\"\n");
+    try (
+      final MockedConstruction<Mcv2Support> mcv2Supports = Mockito.mockConstruction(Mcv2Support.class);
+      final MockedConstruction<Mcv3Support> mcv3Supports = Mockito.mockConstruction(Mcv3Support.class)
+    ) {
+      this.sandbox.onEnable();
+
+      final boolean hostingMcv3 = this.sandbox.isHosting(PackCodec.MCV3);
+      assertTrue(hostingMcv3);
+
+      final boolean hostingMcv2 = this.sandbox.isHosting(PackCodec.MCV2);
+      assertFalse(hostingMcv2);
+
+      final Mcv3Support mcv3 = mcv3Supports.constructed().getFirst();
+      final Mcv3Support support = this.sandbox.getMcv3Support();
+      assertSame(mcv3, support);
+      verify(mcv3).start();
+
+      final Mcv2Support mcv2 = mcv2Supports.constructed().getFirst();
+      final Mcv2Support kept = this.sandbox.getMcv2Support();
+      assertSame(mcv2, kept);
+      verify(mcv2, never()).start();
+
+      this.sandbox.onDisable();
+      verify(mcv3).shutdown();
+      verify(mcv2).shutdown();
+    } finally {
+      Mcv3.installNatives(this.folder.resolve(NATIVES_FOLDER_NAME), "auto");
+    }
+  }
+
+  @Test
+  void shouldHostNothingBeforeItIsEnabledAndAfterItIsDisabled() throws IOException {
+    final boolean mcv2Before = this.sandbox.isHosting(PackCodec.MCV2);
+    final boolean mcv3Before = this.sandbox.isHosting(PackCodec.MCV3);
+    assertFalse(mcv2Before);
+    assertFalse(mcv3Before);
+
+    final IllegalStateException unstarted = assertThrows(IllegalStateException.class, this.sandbox::getMcv3Support);
+    final String unstartedMessage = unstarted.getMessage();
+    assertEquals(MCV3_ABSENT_MESSAGE, unstartedMessage);
+
+    this.changeConfiguration(MCV2_CODEC_LINE, MCV3_CODEC_LINE);
+    this.changeConfiguration("  native: auto\n", "  native: \"off\"\n");
+    try (
+      final MockedConstruction<Mcv2Support> _ = Mockito.mockConstruction(Mcv2Support.class);
+      final MockedConstruction<Mcv3Support> _ = Mockito.mockConstruction(Mcv3Support.class)
+    ) {
+      this.sandbox.onEnable();
+      this.sandbox.onDisable();
+
+      final boolean mcv2After = this.sandbox.isHosting(PackCodec.MCV2);
+      final boolean mcv3After = this.sandbox.isHosting(PackCodec.MCV3);
+      assertFalse(mcv2After);
+      assertFalse(mcv3After);
+
+      final IllegalStateException stopped = assertThrows(IllegalStateException.class, this.sandbox::getMcv3Support);
+      final String stoppedMessage = stopped.getMessage();
+      assertEquals(MCV3_ABSENT_MESSAGE, stoppedMessage);
+    } finally {
+      Mcv3.installNatives(this.folder.resolve(NATIVES_FOLDER_NAME), "auto");
+    }
+  }
+
+  @Test
+  void shouldKeepHostingTheCodecItWasEnabledWithWhateverTheConfigurationBecomes() throws IOException {
+    try (
+      final MockedConstruction<Mcv2Support> _ = Mockito.mockConstruction(Mcv2Support.class);
+      final MockedConstruction<Mcv3Support> _ = Mockito.mockConstruction(Mcv3Support.class)
+    ) {
+      this.sandbox.onEnable();
+      this.changeConfiguration(MCV2_CODEC_LINE, MCV3_CODEC_LINE);
+
+      final PluginDataConfigurationMapper configuration = this.sandbox.getConfiguration();
+      configuration.deserialize();
+
+      final PackCodec configured = configuration.getMcv2PackCodec();
+      assertSame(PackCodec.MCV3, configured);
+
+      final boolean hostingMcv2 = this.sandbox.isHosting(PackCodec.MCV2);
+      assertTrue(hostingMcv2);
+
+      final boolean hostingMcv3 = this.sandbox.isHosting(PackCodec.MCV3);
+      assertFalse(hostingMcv3);
+
+      this.sandbox.onDisable();
+    }
+  }
+
+  @Test
+  void shouldRefuseANullCodecWhenAskedWhatItHosts() {
+    final NullPointerException exception = assertThrows(NullPointerException.class, () -> this.sandbox.isHosting(null));
+
+    final String message = exception.getMessage();
+    assertEquals("Codec must not be null!", message);
+  }
+
+  @Test
+  void shouldApplyAndLogTheMcv3EncoderBudgetWhileTheMcv3PackIsHosted() throws IOException {
+    this.changeConfiguration(MCV2_CODEC_LINE, MCV3_CODEC_LINE);
+    this.changeConfiguration("  encoder-threads: 0\n", "  encoder-threads: 3\n");
+    this.changeConfiguration("  native: auto\n", "  native: \"off\"\n");
+    try (
+      final MockedConstruction<Mcv2Support> _ = Mockito.mockConstruction(Mcv2Support.class);
+      final MockedConstruction<Mcv3Support> _ = Mockito.mockConstruction(Mcv3Support.class)
+    ) {
+      this.sandbox.onEnable();
+
+      final int threads = Mcv3.Pool.shared().getThreads();
+      assertEquals(3, threads);
+
+      verify(this.logger).info("MCV3 encoders share {} of {} processors.", 3, Runtime.getRuntime().availableProcessors());
+
+      final String describeNatives = Mcv3.describeNatives();
+      assertEquals("Java, turned off by mcv3.native=off", describeNatives);
+      verify(this.logger).info("MCV3 uses the {} kernels.", describeNatives);
+
+      this.sandbox.onDisable();
+    } finally {
+      Mcv3.Pool.setSharedThreads(0);
+      Mcv3.installNatives(this.folder.resolve(NATIVES_FOLDER_NAME), "auto");
+    }
+  }
+
+  @Test
+  void shouldLeaveTheMcv3EncodersAloneWhileTheMcv2PackIsHosted() {
+    this.sandbox.onEnable();
+
+    verify(this.logger, never()).info(eq("MCV3 encoders share {} of {} processors."), any(), any());
+    verify(this.logger, never()).info(eq("MCV3 uses the {} kernels."), anyString());
+
+    this.sandbox.onDisable();
+  }
+
+  @Test
+  void shouldDisableItselfWithOneErrorWhenTheCodecIsNeitherMcv2NorMcv3() throws IOException {
+    this.changeConfiguration(MCV2_CODEC_LINE, UNKNOWN_CODEC_LINE);
+    final PluginDataConfigurationMapper mapper = new PluginDataConfigurationMapper(this.sandbox);
+    final PluginException failure = assertThrows(PluginException.class, mapper::deserialize);
+    final String reason = failure.getMessage();
+
+    this.sandbox.onEnable();
+
+    final String remedy = "correct config.yml or delete it so that MCAV writes the default one";
+    this.assertDisabledItselfWithOneError(reason, remedy);
+
+    final boolean hostingMcv2 = this.sandbox.isHosting(PackCodec.MCV2);
+    assertFalse(hostingMcv2);
+
+    final boolean hostingMcv3 = this.sandbox.isHosting(PackCodec.MCV3);
+    assertFalse(hostingMcv3);
+
+    this.sandbox.onDisable();
+    verify(this.api).release();
+  }
+
+  private void changeConfiguration(final String original, final String replacement) throws IOException {
+    final Path file = this.folder.resolve(CONFIGURATION_FILE_NAME);
+    if (!Files.exists(file)) {
+      final String defaults = this.readBundledConfiguration();
+      Files.writeString(file, defaults);
+    }
+
+    final String current = Files.readString(file);
+    final boolean contained = current.contains(original);
+    assertTrue(contained, original);
+
+    final String changed = current.replace(original, replacement);
+    Files.writeString(file, changed);
+  }
+
+  private String readBundledConfiguration() throws IOException {
+    try (final InputStream stream = IoUtils.getResourceAsStream(CONFIGURATION_FILE_NAME)) {
+      return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
     }
   }
 

@@ -212,6 +212,172 @@ public interface Message extends LocaleTools {
   NullComponent MCV2_STOP = LocaleTools.direct("mcav.command.mcv2.stop");
 
   /**
+   * Key {@code mcav.command.mcv2.unavailable}: an {@code /mcav mcv2} command was run while the server hosts the MCV3
+   * pack, so it is refused; {@code mcv2.pack.codec} in {@code config.yml}, and a restart, change which pack that is.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV2_UNAVAILABLE = LocaleTools.direct("mcav.command.mcv2.unavailable");
+
+  /**
+   * Key {@code mcav.command.mcv3.pack}: sent to the viewers of an MCV3 screen right before their client is asked to
+   * load the screen's resource pack.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_PACK = LocaleTools.direct("mcav.command.mcv3.pack");
+
+  /**
+   * Key {@code mcav.command.mcv3.refused}: a viewer's client declined the MCV3 pack or could not load it, so the
+   * viewer sees the dithered maps.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_REFUSED = LocaleTools.direct("mcav.command.mcv3.refused");
+
+  /**
+   * Key {@code mcav.command.mcv3.screen.error}: no item frame in a loaded chunk holds the map id given to an MCV3
+   * command, whose argument is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<Integer> MCV3_SCREEN_ERROR = LocaleTools.direct("mcav.command.mcv3.screen.error", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.screen.duplicate}: more than one item frame in loaded chunks holds the map id given
+   * to an MCV3 command, so the command cannot tell which wall to play on. The argument names the map, the number of
+   * frames and the place of each, inserted at {@code <arg:0>}.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_SCREEN_DUPLICATE = LocaleTools.direct("mcav.command.mcv3.screen.duplicate", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.screen.turned}: an item frame in loaded chunks that holds another map of the screen
+   * given to an MCV3 command faces another way than the frame of its top-left map, so MCV3 would draw the picture beside
+   * the wall. The argument names the top-left map, its place and facing, and the place of each frame that faces another
+   * way, inserted at {@code <arg:0>}.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_SCREEN_TURNED = LocaleTools.direct("mcav.command.mcv3.screen.turned", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.full}: every slot of the MCV3 pack plays a screen, so the screen just started shows
+   * dithered maps.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_FULL = LocaleTools.direct("mcav.command.mcv3.full");
+
+  /**
+   * Key {@code mcav.command.mcv3.size.error}: the wall or the video of an MCV3 screen is larger than MCV3 plays, 63 maps
+   * and 4096 pixels a side; a command that can shows dithered maps instead.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_SIZE_ERROR = LocaleTools.direct("mcav.command.mcv3.size.error");
+
+  /**
+   * Key {@code mcav.command.mcv3.file.error}: the file given to {@code /mcav mcv3 play} or {@code /mcav mcv3 stream} is
+   * not an MCV3 stream; the reason is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_FILE_ERROR = LocaleTools.direct("mcav.command.mcv3.file.error", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.frame.error}: a frame of the stream given to {@code /mcav mcv3 play} or
+   * {@code /mcav mcv3 stream} needs more map pages than the screen holds for its kind, so the stream is not played;
+   * the reason is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_FRAME_ERROR = LocaleTools.direct("mcav.command.mcv3.frame.error", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.pacing}: an MCV3 screen stepped down or back up the frame rates its encoder budget
+   * sustains; what it chose and why is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_PACING = LocaleTools.direct("mcav.command.mcv3.pacing", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.start}: {@code /mcav mcv3 encode} started; what it encodes, how and on how many
+   * threads is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_ENCODE_START = LocaleTools.direct("mcav.command.mcv3.encode.start", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.progress}: how far a file encode got; the frames and the time per frame are
+   * inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_ENCODE_PROGRESS = LocaleTools.direct("mcav.command.mcv3.encode.progress", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.done}: a file encode finished; what it made and how long it took is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_ENCODE_DONE = LocaleTools.direct("mcav.command.mcv3.encode.done", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.error}: a file encode failed; the reason is inserted.
+   *
+   * @since 1.0.0
+   */
+  UniComponent<String> MCV3_ENCODE_ERROR = LocaleTools.direct("mcav.command.mcv3.encode.error", null);
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.busy}: {@code /mcav mcv3 encode} was run while another encode runs.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_ENCODE_BUSY = LocaleTools.direct("mcav.command.mcv3.encode.busy");
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.cancelled}: a file encode stopped before it finished.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_ENCODE_CANCELLED = LocaleTools.direct("mcav.command.mcv3.encode.cancelled");
+
+  /**
+   * Key {@code mcav.command.mcv3.encode.none}: {@code /mcav mcv3 cancel} found no encode running.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_ENCODE_NONE = LocaleTools.direct("mcav.command.mcv3.encode.none");
+
+  /**
+   * Key {@code mcav.command.mcv3.play}: confirms that {@code /mcav mcv3 play} or {@code /mcav mcv3 stream} started the
+   * stream.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_PLAY = LocaleTools.direct("mcav.command.mcv3.play");
+
+  /**
+   * Key {@code mcav.command.mcv3.stop}: confirms that {@code /mcav mcv3 stop} stopped the stream.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_STOP = LocaleTools.direct("mcav.command.mcv3.stop");
+
+  /**
+   * Key {@code mcav.command.mcv3.unavailable}: an {@code /mcav mcv3} command was run while the server hosts the MCV2
+   * pack, so it is refused; {@code mcv2.pack.codec} in {@code config.yml}, and a restart, change which pack that is.
+   *
+   * @since 1.0.0
+   */
+  NullComponent MCV3_UNAVAILABLE = LocaleTools.direct("mcav.command.mcv3.unavailable");
+
+  /**
    * Key {@code mcav.command.screen.build}: confirms that {@code /mcav screen} built a wall of maps.
    *
    * @since 1.0.0

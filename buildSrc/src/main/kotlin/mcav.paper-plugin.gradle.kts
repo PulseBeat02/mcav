@@ -56,6 +56,7 @@ val changingModuleCacheUnit: String = "seconds"
 val classpathSuffix: String = "Classpath"
 
 val nativeResourcesConfiguration: String = "mcv2NativeResources"
+val mcv3NativeResourcesConfiguration: String = "mcv3NativeResources"
 val bukkitProjectPath: String = ":mcav-bukkit"
 
 val requiredClassesPath: String = "generated/resources/required-classes"
@@ -126,12 +127,19 @@ val nativeResources: NamedDomainObjectProvider<Configuration> = configurations.r
     isCanBeResolved = true
 }
 
+val mcv3NativeResources: NamedDomainObjectProvider<Configuration> = configurations.register(mcv3NativeResourcesConfiguration) {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 dependencies {
     add(nativeResources.name, project(path = bukkitProjectPath, configuration = nativeResourcesConfiguration))
+    add(mcv3NativeResources.name, project(path = bukkitProjectPath, configuration = mcv3NativeResourcesConfiguration))
 }
 
 tasks.shadowJar {
     this.from(nativeResources)
+    this.from(mcv3NativeResources)
 }
 
 tasks.assemble {
@@ -178,6 +186,7 @@ val pluginPermissions: Map<String, String> = mapOf(
     "mcav.command.video.scoreboard" to "Plays a video on the scoreboard",
     "mcav.command.video.map" to "Plays a video on a wall of maps",
     "mcav.command.video.mcv2" to "Plays a video on a wall of maps through the MCV2 codec, dithered for players without its resource pack",
+    "mcav.command.video.mcv3" to "Plays a video on a wall of maps through the MCV3 codec, dithered for players without its resource pack",
     "mcav.command.video.pause" to "Pauses the video",
     "mcav.command.video.resume" to "Resumes the video",
     "mcav.command.video.release" to "Stops the video",
@@ -188,6 +197,8 @@ val pluginPermissions: Map<String, String> = mapOf(
     "mcav.command.video.device" to "Lists the cameras and capture cards of the server, and plays them with the DEVICE player",
     "mcav.command.mcv2.play" to "Plays, streams and stops pre-encoded MCV2 streams from the plugin's mcv2 folder",
     "mcav.command.mcv2.encode" to "Pre-encodes a video file into an MCV2 stream in the plugin's mcv2 folder, and cancels that encode",
+    "mcav.command.mcv3.play" to "Plays, streams and stops pre-encoded MCV3 streams from the plugin's mcv3 folder",
+    "mcav.command.mcv3.encode" to "Pre-encodes a video file into an MCV3 stream in the plugin's mcv3 folder, and cancels that encode",
     "mcav.command.browser.create" to "Opens a web page on a wall of maps, with its sound in an audio output",
     "mcav.command.browser.release" to "Closes the browser",
     "mcav.command.browser.interact" to "Clicks and types into the browser: clicks on its screen, and chat with /mcav browser interact",

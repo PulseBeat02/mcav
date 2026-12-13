@@ -28,12 +28,15 @@ import me.brandonli.mcav.media.player.pipeline.step.VideoPipelineStep;
 import me.brandonli.mcav.plugin.MCAVSandbox;
 import me.brandonli.mcav.plugin.command.SuggestionProvider;
 import me.brandonli.mcav.plugin.listener.OnlinePlayers;
+import me.brandonli.mcav.plugin.locale.Message;
 import me.brandonli.mcav.plugin.utils.ArgumentUtils;
 import me.brandonli.mcav.plugin.utils.AudioArgument;
 import me.brandonli.mcav.plugin.utils.DitheringArgument;
 import me.brandonli.mcav.plugin.utils.FilterChain;
+import me.brandonli.mcav.plugin.utils.PackCodec;
 import me.brandonli.mcav.plugin.utils.PlayerArgument;
 import me.brandonli.mcav.utils.immutable.Pair;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.incendo.cloud.annotation.specifier.Quoted;
@@ -48,6 +51,9 @@ import org.incendo.cloud.bukkit.data.MultiplePlayerSelector;
 /**
  * {@code /mcav video mcv2}: plays a video on a wall of maps built with {@code /mcav screen}, encoded with MCV2 for the
  * players whose client loads the MCV2 resource pack, and dithered onto the maps for everyone else.
+ *
+ * <p>The command refuses, and says why, while the server hosts the MCV3 pack, which {@code mcv2.pack.codec} in
+ * {@code config.yml} decides when the server starts.
  *
  * <p>This class is not thread-safe: use it on the server main thread, except {@code createVideoFilter}, which {@link
  * AbstractVideoCommand} calls on the worker thread.
@@ -119,6 +125,12 @@ public final class VideoMcv2Command extends AbstractVideoCommand {
     Preconditions.checkNotNull(playerSelector, "Player selector must not be null!");
     Preconditions.checkNotNull(preset, "Preset must not be null!");
     Preconditions.checkNotNull(ditheringAlgorithm, "Dithering algorithm must not be null!");
+
+    if (this.plugin.isHosting(PackCodec.MCV3)) {
+      final Component message = Message.MCV2_UNAVAILABLE.build();
+      sender.sendMessage(message);
+      return;
+    }
 
     final Optional<Pair<Integer, Integer>> parsedBlocks = parseScreenDimensions(sender, blockDimensions);
     final @Nullable Pair<Integer, Integer> blocks = parsedBlocks.orElse(null);

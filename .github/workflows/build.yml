@@ -62,6 +62,11 @@ jobs:
               --tests '*.bukkit.media.mcv2.NativeConformanceTest'
               --tests '*.bukkit.media.mcv2.NativeKernelsPropertyTest'
               --tests '*.bukkit.media.mcv2.Mcv2ToolsTest'
+              --tests '*.bukkit.media.mcv3.Mcv3NativesTest'
+              --tests '*.bukkit.media.mcv3.NativeKernelsTest'
+              --tests '*.bukkit.media.mcv3.NativeConformanceTest'
+              --tests '*.bukkit.media.mcv3.NativeKernelsPropertyTest'
+              --tests '*.bukkit.media.mcv3.Mcv3ToolsTest'
           - name: macos-arm64
             os: macos-15
             writes-dependencies: true
@@ -103,7 +108,8 @@ jobs:
               tasks.configureEach { task ->
                   def type = task.getClass().name
                   def compile = task instanceof AbstractCompile || type.startsWith('org.jetbrains.kotlin.gradle.tasks.') ||
-                      type.startsWith('org.gradle.kotlin.dsl.') || type.startsWith('me.brandonli.mcav.gradle.BuildMcv2Natives')
+                      type.startsWith('org.gradle.kotlin.dsl.') || type.startsWith('me.brandonli.mcav.gradle.BuildMcv2Natives') ||
+                      type.startsWith('me.brandonli.mcav.gradle.BuildMcv3Natives')
                   if (!compile) {
                       task.outputs.doNotCacheIf('CI serves only compile tasks from the build cache') { true }
                   }

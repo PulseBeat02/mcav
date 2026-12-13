@@ -23,6 +23,7 @@ import me.brandonli.mcav.gradle.libs
 plugins {
     id("mcav.module")
     id("mcav.mcv2-tools")
+    id("mcav.mcv3-tools")
     id("mcav.natives")
     id("mcav.publishing")
     id("io.papermc.paperweight.userdev")

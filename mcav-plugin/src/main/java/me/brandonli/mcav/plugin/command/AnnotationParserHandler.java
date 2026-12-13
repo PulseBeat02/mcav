@@ -32,6 +32,7 @@ import me.brandonli.mcav.plugin.command.interaction.BrowserCommand;
 import me.brandonli.mcav.plugin.command.interaction.VirtualizeCommand;
 import me.brandonli.mcav.plugin.command.interaction.VncCommand;
 import me.brandonli.mcav.plugin.command.video.Mcv2PlayCommand;
+import me.brandonli.mcav.plugin.command.video.Mcv3PlayCommand;
 import me.brandonli.mcav.plugin.command.video.VideoBlockCommand;
 import me.brandonli.mcav.plugin.command.video.VideoChatCommand;
 import me.brandonli.mcav.plugin.command.video.VideoControlCommand;
@@ -39,6 +40,7 @@ import me.brandonli.mcav.plugin.command.video.VideoDevicesCommand;
 import me.brandonli.mcav.plugin.command.video.VideoEntityCommand;
 import me.brandonli.mcav.plugin.command.video.VideoMapCommand;
 import me.brandonli.mcav.plugin.command.video.VideoMcv2Command;
+import me.brandonli.mcav.plugin.command.video.VideoMcv3Command;
 import me.brandonli.mcav.plugin.command.video.VideoPlaybackCommand;
 import me.brandonli.mcav.plugin.command.video.VideoScoreboardCommand;
 import me.brandonli.mcav.plugin.locale.LocaleTools;
@@ -135,6 +137,8 @@ public final class AnnotationParserHandler {
       new VideoMapCommand(plugin),
       new VideoMcv2Command(plugin),
       new Mcv2PlayCommand(plugin),
+      new VideoMcv3Command(plugin),
+      new Mcv3PlayCommand(plugin),
       new VideoControlCommand(plugin),
       new VideoPlaybackCommand(plugin),
       new VideoDevicesCommand(plugin),

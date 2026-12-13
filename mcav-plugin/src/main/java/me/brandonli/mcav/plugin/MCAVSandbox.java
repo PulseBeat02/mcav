@@ -17,6 +17,7 @@
  */
 package me.brandonli.mcav.plugin;
 
+import com.google.common.base.Preconditions;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.function.Consumer;
@@ -27,6 +28,7 @@ import me.brandonli.mcav.browser.BrowserModule;
 import me.brandonli.mcav.bukkit.BukkitModule;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2;
 import me.brandonli.mcav.bukkit.media.mcv2.Mcv2.Pool;
+import me.brandonli.mcav.bukkit.media.mcv3.Mcv3;
 import me.brandonli.mcav.bukkit.resourcepack.provider.PackHosting;
 import me.brandonli.mcav.bukkit.utils.versioning.ServerEnvironment;
 import me.brandonli.mcav.bukkit.utils.versioning.UnsupportedServerVersionException;
@@ -35,6 +37,7 @@ import me.brandonli.mcav.plugin.audio.MissingVoiceChatException;
 import me.brandonli.mcav.plugin.command.AnnotationParserHandler;
 import me.brandonli.mcav.plugin.command.image.ImageManager;
 import me.brandonli.mcav.plugin.command.video.Mcv2Support;
+import me.brandonli.mcav.plugin.command.video.Mcv3Support;
 import me.brandonli.mcav.plugin.command.video.VideoPlayerManager;
 import me.brandonli.mcav.plugin.data.PluginDataConfigurationMapper;
 import me.brandonli.mcav.plugin.data.UnreadableConfigurationException;
@@ -42,6 +45,7 @@ import me.brandonli.mcav.plugin.listener.JukeboxListener;
 import me.brandonli.mcav.plugin.listener.OnlinePlayers;
 import me.brandonli.mcav.plugin.utils.CleanupUtils;
 import me.brandonli.mcav.plugin.utils.Mcv2Hosting;
+import me.brandonli.mcav.plugin.utils.PackCodec;
 import me.brandonli.mcav.vm.VmModule;
 import me.brandonli.mcav.voicechat.SvcModule;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
@@ -79,6 +83,8 @@ public final class MCAVSandbox extends JavaPlugin {
   private @Nullable ImageManager imageManager;
   private @Nullable VideoPlayerManager videoPlayerManager;
   private @Nullable Mcv2Support mcv2Support;
+  private @Nullable Mcv3Support mcv3Support;
+  private @Nullable PackCodec hostedCodec;
   private @Nullable OnlinePlayers onlinePlayers;
   private @Nullable AnnotationParserHandler annotationParserHandler;
   private @Nullable JukeboxListener listener;
@@ -103,8 +109,9 @@ public final class MCAVSandbox extends JavaPlugin {
    * registrations are closed. A later enable attempt logs one error with an instruction to restart the server.
    *
    * <p>Three failures are setup problems of the server rather than bugs: a server that runs a Minecraft version the
-   * library does not support, a {@code config.yml} that cannot be read or is not valid YAML, and Simple Voice Chat
-   * audio that is enabled in {@code config.yml} while the Simple Voice Chat plugin is missing. For each, the plugin
+   * library does not support, a {@code config.yml} that cannot be read, is not valid YAML or sets
+   * {@code mcv2.pack.codec} to neither mcv2 nor mcv3, and Simple Voice Chat audio that is enabled in
+   * {@code config.yml} while the Simple Voice Chat plugin is missing. For each, the plugin
    * logs one error that names the problem and how to fix it, and then disables itself through the plugin manager, which
    * calls {@link #onDisable()} to release what was created.
    *
@@ -126,6 +133,7 @@ public final class MCAVSandbox extends JavaPlugin {
       this.loadMCAV();
       this.loadPluginData();
       this.loadMcv2Encoders();
+      this.loadMcv3Encoders();
       this.loadManagers();
       this.loadCommands();
       this.loadListeners();
@@ -141,7 +149,7 @@ public final class MCAVSandbox extends JavaPlugin {
 
   /**
    * Disables the plugin: stops the video and the images, the jukebox listener, the commands, the audio outputs, the
-   * MCV2 support and the online player tracking, releases the library, and stops JavaCPP's deallocator thread, which
+   * MCV2 and MCV3 support and the online player tracking, releases the library, and stops JavaCPP's deallocator thread, which
    * would keep the plugin's classes loaded after a reload. Parts that were never created, because the plugin failed to
    * enable, are skipped.
    *
@@ -158,10 +166,13 @@ public final class MCAVSandbox extends JavaPlugin {
     final AnnotationParserHandler commands = this.annotationParserHandler;
     final AudioProvider audio = this.audioProvider;
     final Mcv2Support mcv2 = this.mcv2Support;
+    final Mcv3Support mcv3 = this.mcv3Support;
     final OnlinePlayers online = this.onlinePlayers;
     final MCAVApi library = this.mcav;
 
     this.mcv2Support = null;
+    this.mcv3Support = null;
+    this.hostedCodec = null;
     this.onlinePlayers = null;
     this.videoPlayerManager = null;
     this.imageManager = null;
@@ -177,6 +188,7 @@ public final class MCAVSandbox extends JavaPlugin {
       this.whenPresent(commands, AnnotationParserHandler::shutdownCommands),
       this.whenPresent(audio, AudioProvider::shutdown),
       this.whenPresent(mcv2, Mcv2Support::shutdown),
+      this.whenPresent(mcv3, Mcv3Support::shutdown),
       this.whenPresent(online, OnlinePlayers::shutdown),
       this.whenPresent(library, MCAVApi::release),
       this.whenPresent(library, _ -> Pointer.interruptDeallocatorThread())
@@ -252,6 +264,33 @@ public final class MCAVSandbox extends JavaPlugin {
     pluginLogger.info("MCV2 uses the {} kernels.", kernels);
   }
 
+  private void loadMcv3Encoders() {
+    final PluginDataConfigurationMapper mapper = this.getConfiguration();
+    final PackCodec codec = mapper.getMcv2PackCodec();
+    if (codec != PackCodec.MCV3) {
+      return;
+    }
+
+    final int encoderThreads = mapper.getMcv2EncoderThreads();
+    Mcv3.Pool.setSharedThreads(encoderThreads);
+
+    final Runtime runtime = Runtime.getRuntime();
+    final int processors = runtime.availableProcessors();
+    final ComponentLogger pluginLogger = this.requireLogger();
+    final Mcv3.Pool sharedPool = Mcv3.Pool.shared();
+    final int sharedThreads = sharedPool.getThreads();
+    pluginLogger.info("MCV3 encoders share {} of {} processors.", sharedThreads, processors);
+
+    final File dataFolder = this.getDataFolder();
+    final Path dataPath = dataFolder.toPath();
+    final Path nativesPath = dataPath.resolve(NATIVES_FOLDER);
+    final String nativeLibrary = mapper.getMcv2Native();
+    Mcv3.installNatives(nativesPath, nativeLibrary);
+
+    final String kernels = Mcv3.describeNatives();
+    pluginLogger.info("MCV3 uses the {} kernels.", kernels);
+  }
+
   private void loadManagers() {
     final AudioProvider provider = new AudioProvider(this);
     this.audioProvider = provider;
@@ -264,16 +303,34 @@ public final class MCAVSandbox extends JavaPlugin {
     this.onlinePlayers = online;
     online.start(this);
 
+    this.loadPackSupport();
+  }
+
+  private void loadPackSupport() {
     final PluginDataConfigurationMapper mapper = this.getConfiguration();
+    final PackCodec codec = mapper.getMcv2PackCodec();
     final Mcv2Hosting hosting = mapper.getMcv2PackHosting();
     final File dataFolder = this.getDataFolder();
     final Path dataPath = dataFolder.toPath();
     final String host = mapper.getMcv2PackHttpHost();
     final int port = mapper.getMcv2PackHttpPort();
     final Function<Path, PackHosting> packHosting = hosting.hosting(host, port);
-    final Mcv2Support support = new Mcv2Support(dataPath, packHosting);
-    this.mcv2Support = support;
-    support.start();
+    final Mcv2Support mcv2 = new Mcv2Support(dataPath, packHosting);
+    this.mcv2Support = mcv2;
+    this.hostedCodec = codec;
+
+    if (codec == PackCodec.MCV3) {
+      this.startMcv3Support(dataPath, packHosting);
+      return;
+    }
+
+    mcv2.start();
+  }
+
+  private void startMcv3Support(final Path dataPath, final Function<Path, PackHosting> packHosting) {
+    final Mcv3Support mcv3 = new Mcv3Support(dataPath, packHosting);
+    this.mcv3Support = mcv3;
+    mcv3.start();
   }
 
   private void loadCommands() {
@@ -375,6 +432,33 @@ public final class MCAVSandbox extends JavaPlugin {
    */
   public Mcv2Support getMcv2Support() {
     return this.require(this.mcv2Support, "MCV2 support");
+  }
+
+  /**
+   * Returns what the MCV3 screens share: the one pack that decodes them all, and who loaded it.
+   *
+   * @return the MCV3 support
+   * @throws IllegalStateException if the plugin is not enabled, or the server hosts the MCV2 pack, which leaves the
+   *                               MCV3 support unstarted and absent
+   * @since 1.0.0
+   */
+  public Mcv3Support getMcv3Support() {
+    return this.require(this.mcv3Support, "MCV3 support");
+  }
+
+  /**
+   * Returns whether the server hosts the pack of a codec: the pack that {@code mcv2.pack.codec} named when the plugin
+   * was enabled stays the hosted one until the plugin is disabled, however the configuration changes meanwhile.
+   *
+   * @param codec the codec whose pack to ask about
+   * @return true if the pack of {@code codec} is hosted; false for the other codec, and while the plugin is not enabled
+   * @throws NullPointerException if {@code codec} is null
+   * @since 1.0.0
+   */
+  public boolean isHosting(final PackCodec codec) {
+    Preconditions.checkNotNull(codec, "Codec must not be null!");
+
+    return this.hostedCodec == codec;
   }
 
   /**
