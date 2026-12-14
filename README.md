@@ -5,21 +5,13 @@
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=PulseBeat02_mcav&metric=alert_status
 )](https://sonarcloud.io/summary/new_code?id=PulseBeat02_mcav)
 
-![Banner](https://www.bisecthosting.com/images/CF/MCAV/MP_MCAV_Header.webp)
-![Sponsor](https://www.bisecthosting.com/images/CF/MCAV/MP_MCAV_Promo.webp)
-![Description](https://www.bisecthosting.com/images/CF/MCAV/MP_MCAV_Description.webp)
+# MCAV
 
-## Developer
-
-<img align="right" src="developer.png" alt="PulseBeat02">
-
-PulseBeat02
-
-- [Documentation](https://mcav.readthedocs.io/en/latest/intro.html)
-- [GitHub](https://github.com/PulseBeat02/mcav)
-- [CI](https://github.com/PulseBeat02/mcav/actions)
-- [Support](https://discord.gg/cUMB6kCsh6)
-- [Donate](https://ko-fi.com/pulsebeat_02)
+- Documentation: https://mcav.readthedocs.io/en/latest/intro.html
+- GitHub: https://github.com/PulseBeat02/mcav
+- CI: https://github.com/PulseBeat02/mcav/actions
+- Support: https://discord.gg/cUMB6kCsh6
+- Donate: https://ko-fi.com/pulsebeat_02
 
 ---
 
@@ -27,75 +19,27 @@ MCAV (pronounced EM CAV) is a multimedia library and plugin for Java and the suc
 several low-level libraries, such as [FFmpeg](https://ffmpeg.org/), [OpenCV](https://opencv.org/) and LibVLC (from [VLC
 media player](https://www.videolan.org/vlc/)), to play media for developers and users. MCAV also renders web pages with
 an embedded Chromium through [JCEF](https://github.com/chromiumembedded/java-cef), and virtual machines through
-[QEMU](https://www.qemu.org/), each with their sound. The library and the plugin both support all of this. For
-Minecraft, MCAV comes with its own video codec, [MCV2](#mcv2), which shows sharp, full-color video on a wall of maps to
-players with an unmodified client.
+[QEMU](https://www.qemu.org/), each with their sound. The library and the plugin both support all of this.
 
-The plugin shows what the library can do. For media playback, it supports several thousand websites, listed
+For media playback, it supports several thousand websites, listed
 [here](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), among them YouTube, Twitch, SoundCloud and CNN.
 You can also play local files, stream from IP cameras and capture cards, screen-share through an OBS virtual camera, and
-show web pages, virtual machines and VNC desktops. The audio plays through a web page that streams it, through [Simple
-Voice Chat](https://modrinth.com/plugin/simple-voice-chat), or through a Discord bot in voice channels. Read the
+show web pages, virtual machines and VNC desktops. The audio plays through audio devices, a web page, [Simple
+Voice Chat](https://modrinth.com/plugin/simple-voice-chat) in Minecraft, or a Discord bot in voice channels. Read the
 [documentation](https://mcav.readthedocs.io/en/latest/intro.html) for more information.
-
-[![Watch the video](https://img.youtube.com/vi/ifs0GiAtqIs/maxresdefault.jpg)](https://youtu.be/ifs0GiAtqIs)
-
-Click to watch a demo video above.
 
 ---
 
 ### Requirements
 
-| What | Needs |
-|------|-------|
-| Building from source | A JDK 17 or newer to run Gradle, and network access; Gradle downloads the build tools, Python and clang-format included. Full coverage also needs the runtime test prerequisites below |
-| Library and plugin | Java 25 or newer |
-| Minecraft | Paper 26.3, for the plugin and `mcav-bukkit`. Paper 26.3 has only **alpha** builds as of 2026-09-27; MCAV builds and tests against build 49 |
-| Platforms | Windows (x86-64), macOS (x86-64 and Apple silicon), and Linux (x86-64 and ARM64): MCAV bundles FFmpeg and OpenCV for these and extracts their natives into the JavaCPP cache of the user, and on a Linux system without the sound and display libraries that FFmpeg links, installs them from pinned Debian 12 packages |
-| VLC (optional) | Nothing: when the system has none, MCAV downloads VLC 3.0.24 into the cache folder of the user on Windows and macOS, and on x86-64 and ARM64 Linux, for which VideoLAN publishes no build, installs the pinned Debian 12 packages of VLC 3.0.23 there; elsewhere MCAV uses the system's VLC |
-| yt-dlp (optional) | Nothing: MCAV downloads a pinned and checked yt-dlp into the cache folder of the user; its Linux builds need glibc |
-| Web browser | Nothing: MCAV embeds Chromium through JCEF, so there is no Selenium, Playwright, ChromeDriver or installed browser. MCAV downloads Chromium (about 136 to 163 MiB) on the first browser start, and on Linux the libraries a server lacks (about 13 MB). No X server, no Xvfb and no JVM options; 64-bit Linux, Windows and macOS on x86-64 and ARM64 |
-| Virtual machines | QEMU: on x86-64 and ARM64 Linux, MCAV installs it from Debian packages when the system has none; elsewhere you install it and put it on the `PATH` |
-| MCV2 | Players accept a resource pack the server offers; the server's CPU encodes, with native kernels for Linux, Windows and macOS on x86-64 and ARM64 and a Java fallback anywhere else |
-| Sound in Minecraft | A port for the audio web page, a Discord bot, or the [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) plugin (2.6.24 for Minecraft 26.3) |
+- JDK 25 or newer
+- Windows, macOS, or Linux (x86-64 or ARM64)
 
-Core file playback works on headless servers without a display or sound device, and MCAV never runs an administrative
-package installer. JavaCPP publishes no FFmpeg and OpenCV builds for FreeBSD or for Windows on ARM64, and MCAV needs
-them to install, so there `install()` fails with an `MCAVLoadingException` whose cause names the platform, and you
-cannot use MCAV there.
-
----
-
-### MCV2
-
-A wall of maps normally shows a dithered picture: 128 by 128 pixels per map, in the colors of the map palette. For
-moving 1080p video that needs far more than a server can send: the plugin caps it at 128 KiB per frame on average,
-about 10 Mbit/s per viewer at 30 fps after Minecraft's compression, and the wall drops most of the frames. MCV2 is
-MCAV's own video codec for Minecraft: the server encodes the video and sends it as the colors of a few hidden maps, and
-a resource pack decodes it on the player's GPU, in full color, at the resolution you choose. The client needs no mod.
-
-| At 1080p, 30 fps | Rate on the wire, after Minecraft's zlib compression | VMAF mean |
-|------------------|-------------------------------------------------|-----------|
-| Dithered maps, the default budget | 10.4 Mbit/s | 33.4: the wall never shows a whole frame |
-| MCV2, its `DEFAULT` preset | 2.08 Mbit/s | 75.6 |
-| MCV2, its `DEFAULT` preset, real Minecraft gameplay | 9.32 Mbit/s | 73.8 |
-
-The first two rows measure a procedural Minecraft test clip, which flatters MCV2; the last measures real gameplay.
-MCV2's rows show measurements made before it predicted every P frame from the last keyframe so that a viewer who misses
-a P frame still draws the next one correctly; on clips with motion the encoder now spends more rate than they show.
-
-MCV2 uses one encoder class, `Mcv2.java`, and one decoder shader, `mcv2.glsl`. The presets are `DEFAULT` and `FAST`. Its
-benchmark, fixture, digest and shader tools live in `mcav-bukkit`'s test sources: `Mcv2Tools.java`, `mcv2_tools.py` and
-the independent reference decoder, `mcv2_reference.py`.
-
-Live sources (browsers, virtual machines, VNC desktops, streams, cameras, and video files by default) share a
-configurable CPU budget. Throughput depends on the source, encoder preset and available CPU; 1080p30 is a measured
-workload, not a guarantee for every six-core server. A screen that cannot keep up steps down on its own, or you can
-pre-encode a file. Live playback keeps the dithered maps for players without the pack. Pre-encoded streams need the
-pack. Turn it on with `--codec mcv2` on `/mcav video map`, `/mcav image map`, `/mcav browser create`, or
-`/mcav vnc create`, or with `mcv2.default-codec: mcv2` in `config.yml`. The [MCV2
-article](https://mcav.readthedocs.io/en/latest/mcv2.html) explains how it works, its measured rates, quality and speed,
-and how it compares with H.264, VP9 and AV1.
+> [!NOTE]
+> Core file playback works on headless servers without a display or sound device, and MCAV never runs an administrative
+> package installer. JavaCPP publishes no FFmpeg and OpenCV builds for FreeBSD or for Windows on ARM64, and MCAV needs
+> them to install, so there `install()` fails with an `MCAVLoadingException` whose cause names the platform, and you
+> cannot use MCAV there.
 
 ---
 
@@ -246,9 +190,3 @@ third-party code that MCAV's jars bundle, with its licenses, and what MCAV downl
 |-----------------------------------------------------------|----------------------------------------|
 | [MakiDesktop](https://github.com/ayunami2000/MakiDesktop) | Controlling VNC through Minecraft Maps |
 | [MakiScreen](https://github.com/makifoxgirl/MakiScreen)   | Streaming OBS onto Minecraft Maps      |
-
----
-
-### Legacy demo
-
-https://user-images.githubusercontent.com/40838203/132433665-a675fc35-e31f-4044-a960-ce46a8fb7df5.mp4
