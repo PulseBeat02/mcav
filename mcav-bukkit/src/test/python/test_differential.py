@@ -37,6 +37,10 @@ SEED: int = 42
 
 ARCHIVE_NAME: str = 'tree-0000'
 ARCHIVE_PATH: str = f'archives/{ARCHIVE_NAME}.mcs'
+SECOND_ARCHIVE_NAME: str = 'tree-0001'
+ARCHIVES_FOLDER: str = 'archives'
+FOLDER: str = 'out'
+SPACED_FOLDER: str = 'out folder'
 SUMMARY_NAME: str = 'summary.json'
 CORPUS_NAME: str = 'test.mcs'
 
@@ -49,6 +53,7 @@ RUN_FUNCTION: str = 'run'
 
 DIGEST_DIGITS: int = 64
 REFERENCE_DIGEST: str = '0' * DIGEST_DIGITS
+OTHER_DIGEST: str = 'f' * DIGEST_DIGITS
 
 UNSUPPORTED: str = 'unsupported'
 REJECT: str = 'reject'
@@ -251,21 +256,50 @@ class DifferentialTest(unittest.TestCase):
 
         return raised.exception.code, errors.getvalue()
 
-    def test_should_refuse_java_output_that_names_an_archive_twice(self) -> None:
+    def test_should_refuse_java_output_with_a_line_count_that_differs_from_the_archives(self) -> None:
+        line: str = TOKEN_SEPARATOR.join(['{0}', REFERENCE_DIGEST])
+        for lines in [[line, line], []]:
+            with self.subTest(lines=len(lines)), self.assertRaisesRegex(ValueError, f'printed {len(lines)} lines for 1 archives!'):
+                self.run_java_lines(FOLDER, {ARCHIVE_NAME: [FRAME]}, lines)
+
+    def test_should_refuse_a_java_line_that_does_not_start_with_its_archive_path(self) -> None:
+        wrong_paths: list[str] = [
+            TOKEN_SEPARATOR.join(['elsewhere', REFERENCE_DIGEST]),
+            f'{{0}}x{TOKEN_SEPARATOR}{REFERENCE_DIGEST}',
+        ]
+        for line in wrong_paths:
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'was expected!'):
+                self.run_java_lines(FOLDER, {ARCHIVE_NAME: [FRAME]}, [line])
+
+    def test_should_match_each_java_line_to_its_own_archive_when_the_folder_has_a_space(self) -> None:
+        archives: dict[str, list[bytes]] = {ARCHIVE_NAME: [FRAME], SECOND_ARCHIVE_NAME: [FRAME]}
+        lines: list[str] = [
+            TOKEN_SEPARATOR.join(['{0}', REFERENCE_DIGEST]),
+            TOKEN_SEPARATOR.join(['{1}', OTHER_DIGEST]),
+        ]
+        status: int = self.run_java_lines(SPACED_FOLDER, archives, lines, [[REFERENCE_DIGEST], [OTHER_DIGEST]])
+        self.assertEqual(0, status)
+
+    def run_java_lines(
+        self,
+        folder: str,
+        archives: dict[str, list[bytes]],
+        lines: list[str],
+        reference_tokens: list[list[str]] | None = None,
+    ) -> int:
         with tempfile.TemporaryDirectory() as directory:
-            output: Path = Path(directory)
-            arguments: SimpleNamespace = SimpleNamespace(
-                out=output, java=PLACEHOLDER, classpath=PLACEHOLDER, seed=SEED
-            )
-            line: str = TOKEN_SEPARATOR.join([str(output / ARCHIVE_PATH), REFERENCE_DIGEST])
-            response: SimpleNamespace = SimpleNamespace(returncode=0, stderr='', stdout=f'{line}\n{line}')
+            output: Path = Path(directory) / folder
+            arguments: SimpleNamespace = SimpleNamespace(out=output, java=PLACEHOLDER, classpath=PLACEHOLDER, seed=SEED)
+            paths: list[str] = [str(output / ARCHIVES_FOLDER / f'{name}.mcs') for name in archives]
+            stdout: str = '\n'.join(line.format(*paths) for line in lines)
+            response: SimpleNamespace = SimpleNamespace(returncode=0, stderr='', stdout=stdout)
             with (
-                patch.object(mcv2_tools, BUILD_ARCHIVES, return_value={ARCHIVE_NAME: [FRAME]}),
-                patch.object(mcv2_tools, 'differential_reference_tokens', return_value=[REFERENCE_DIGEST]),
+                patch.object(mcv2_tools, BUILD_ARCHIVES, return_value=archives),
+                patch.object(mcv2_tools, 'differential_reference_tokens', side_effect=reference_tokens or [[REFERENCE_DIGEST]]),
                 patch.object(mcv2_tools.subprocess, RUN_FUNCTION, return_value=response),
-                self.assertRaisesRegex(ValueError, 'twice!'),
+                redirect_stdout(StringIO()),
             ):
-                mcv2_tools.differential_run(arguments)
+                return mcv2_tools.differential_run(arguments)
 
     def test_should_refuse_an_empty_corpus_and_an_empty_conformance_archive(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

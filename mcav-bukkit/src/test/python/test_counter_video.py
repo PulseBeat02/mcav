@@ -38,6 +38,12 @@ FRAMES_PER_SECOND: str = "5"
 
 CLIP_FILE: str = "clip.rgb"
 OUT_FILE: str = "counter.rgb"
+ENCODED_FILE: str = "counter.mp4"
+
+ENCODER_STUB: str = "ffmpeg-stub.sh"
+ENCODER_STUB_STATUS: int = 37
+ENCODER_STUB_SCRIPT: str = f"#!/bin/sh\nexit {ENCODER_STUB_STATUS}\n"
+ENCODER_STUB_MODE: int = 0o755
 
 
 class CounterVideoTest(unittest.TestCase):
@@ -86,20 +92,49 @@ class CounterVideoTest(unittest.TestCase):
 
         self.assertEqual(2, status)
 
+    def test_should_exit_with_the_status_of_an_encoder_that_stops_reading(self) -> None:
+        clip: numpy.ndarray = numpy.zeros(FRAME_SIZE, numpy.uint8)
+        with tempfile.TemporaryDirectory() as directory:
+            encoder: Path = Path(directory) / ENCODER_STUB
+            encoder.write_text(ENCODER_STUB_SCRIPT)
+            encoder.chmod(ENCODER_STUB_MODE)
+            status: str | int | None
+            _: bytes
+            status, _ = self.run_counter_video(clip, WIDTH, HEIGHT, "1", ENCODED_FILE, [mcv2_tools.FFMPEG_OPTION, str(encoder)])
+
+        self.assertEqual(ENCODER_STUB_STATUS, status)
+
     def sample_lumas(self, frame: numpy.ndarray) -> list[int]:
         offset: int = mcv2_tools.LATENCY_SAMPLE_OFFSET
         block: int = mcv2_tools.COUNTER_VIDEO_BLOCK
         samples: numpy.ndarray = frame[offset, offset::block, 0]
         return samples.tolist()
 
-    def run_counter_video(self, clip: numpy.ndarray, width: int, height: int, seconds: str) -> tuple[str | int | None, bytes]:
+    def run_counter_video(
+        self,
+        clip: numpy.ndarray,
+        width: int,
+        height: int,
+        seconds: str,
+        out_file: str = OUT_FILE,
+        options: list[str] | None = None,
+    ) -> tuple[str | int | None, bytes]:
         with tempfile.TemporaryDirectory() as directory:
             clip_path: Path = Path(directory) / CLIP_FILE
-            out_path: Path = Path(directory) / OUT_FILE
+            out_path: Path = Path(directory) / out_file
             clip_bytes: bytes = clip.tobytes()
             clip_path.write_bytes(clip_bytes)
             out_path.touch()
-            arguments: list[str] = [PROGRAM, str(clip_path), str(width), str(height), FRAMES_PER_SECOND, seconds, str(out_path)]
+            arguments: list[str] = [
+                PROGRAM,
+                str(clip_path),
+                str(width),
+                str(height),
+                FRAMES_PER_SECOND,
+                seconds,
+                str(out_path),
+                *(options or []),
+            ]
             with patch.object(sys, "argv", arguments), self.assertRaises(SystemExit) as context:
                 mcv2_tools.counter_video_main()
 

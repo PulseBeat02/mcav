@@ -1192,7 +1192,7 @@ def codec_curves_run(command: list[Any]) -> tuple[subprocess.CompletedProcess[st
 def vmaf_filter(log: str | Path, threads: int | None = VMAF_THREADS) -> str:
     return (
         "[0:v]format=yuv420p[ref];[1:v]format=yuv420p[dis];"
-        f"[dis][ref]libvmaf=n_threads={threads}:log_fmt=json:log_path={log}"
+        f"[dis][ref]libvmaf=n_threads={threads}:shortest=1:log_fmt=json:log_path={log}"
     )
 
 
@@ -1307,17 +1307,31 @@ def counter_video_main() -> None:
         sink = encoder.stdin
 
     period: Any = max(1, 2 * (count - 1))
-    for number in range(frames):
-        phase: Any = number % period
-        index: Any = phase if phase < count else period - phase
-        frame: numpy.ndarray = numpy.array(clip[index * size : (index + 1) * size]).reshape(height, width, CHANNELS)
-        counter_video_stamp(frame, number)
-        sink.write(frame.tobytes())
-    sink.close()
+    try:
+        for number in range(frames):
+            phase: Any = number % period
+            index: Any = phase if phase < count else period - phase
+            frame: numpy.ndarray = numpy.array(clip[index * size : (index + 1) * size]).reshape(height, width, CHANNELS)
+            counter_video_stamp(frame, number)
+            sink.write(frame.tobytes())
+        sink.close()
+    except BrokenPipeError:
+        if raw:
+            raise
+
+        counter_video_close_broken(sink)
+
     if raw:
         sys.exit(SUCCESS_EXIT_CODE)
 
     sys.exit(encoder.wait())
+
+
+def counter_video_close_broken(sink: Any) -> None:
+    try:
+        sink.close()
+    except BrokenPipeError:
+        pass
 
 
 def counter_video_stamp(frame: numpy.ndarray, number: int) -> None:
@@ -1350,6 +1364,10 @@ def capture_check_main() -> None:
     height: int = arguments.height
     reference_frames: numpy.ndarray = numpy.fromfile(arguments.reference, numpy.uint8).reshape(-1, height, width, CHANNELS)
     paths: list[Path] = sorted(Path(arguments.captures).glob(SCREENSHOT_GLOB))
+    if not paths:
+        empty_message: str = f"Captures folder {arguments.captures} holds no screenshots!"
+        parser.error(empty_message)
+
     screen_height: int
     screen_width: int
     screen_height, screen_width = numpy.asarray(Image.open(paths[0]).convert(RGB_MODE)).shape[:2]
@@ -2026,16 +2044,19 @@ def differential_run(arguments: argparse.Namespace | SimpleNamespace) -> int:
         print(java.stderr, file=sys.stderr)
         return USAGE_EXIT_CODE
 
+    lines: list[str] = java.stdout.splitlines()
+    if len(lines) != len(paths):
+        message: str = f"Java printed {len(lines)} lines for {len(paths)} archives!"
+        raise ValueError(message)
+
     actual: dict[str, list[str]] = {}
-    for line in java.stdout.splitlines():
-        path: str
-        tokens: list[str]
-        path, *tokens = line.split(WORD_SEPARATOR)
-        name = Path(path).stem
-        if name in actual:
-            message: str = f"Java printed the output of {name} twice!"
+    for (name, path), line in zip(paths.items(), lines):
+        rest: str = line.removeprefix(str(path))
+        if rest == line or (rest and not rest.startswith(WORD_SEPARATOR)):
+            message = f"Java printed {line!r} where the output of {path} was expected!"
             raise ValueError(message)
-        actual[name] = tokens
+
+        actual[name] = rest.split(WORD_SEPARATOR)[1:]
     counts: dict[str, int]
     disagreements: list[dict[str, object]]
     counts, disagreements = differential_compare(expected, actual)
@@ -2178,7 +2199,7 @@ def rate_quality_main() -> None:
                 f"decoded={decoded}",
                 *arguments.encoder,
             ]
-            result: subprocess.CompletedProcess[str] = subprocess.run(command, check=True, capture_output=True, text=True)
+            result: subprocess.CompletedProcess[str] = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True)
             point: Any = json.loads(result.stdout.strip().splitlines()[-1])
             point["lambda"] = float(value)
             point["encoder"] = WORD_SEPARATOR.join(arguments.encoder)
@@ -2222,6 +2243,10 @@ def rate_quality_vmaf(ffmpeg: Any, source: Any, decoded: str, width: Any, height
             check=True,
         )
         scores: list[Any] = [frame[VMAF_METRICS_KEY][VMAF_SCORE_KEY] for frame in json.loads(Path(log).read_text())[VMAF_FRAMES_KEY]]
+        if len(scores) != frames:
+            message: str = f"Got {len(scores)} libvmaf scores for {frames} frames!"
+            raise RuntimeError(message)
+
         return (sum(scores) / len(scores), min(scores))
 
 
@@ -2288,8 +2313,15 @@ def shader_check_main() -> None:
     sys.exit(FAILURE_EXIT_CODE if failures else SUCCESS_EXIT_CODE)
 
 
-def parse_size(text: str) -> tuple[int, ...]:
-    return tuple(int(value) for value in text.split(SIZE_SEPARATOR))
+def parse_size(text: str) -> tuple[int, int]:
+    width: int
+    height: int
+    width, height = (int(value) for value in text.split(SIZE_SEPARATOR))
+    if width < 1 or height < 1:
+        message: str = f"Size {text} must have a width and a height of at least 1!"
+        raise argparse.ArgumentTypeError(message)
+
+    return (width, height)
 
 
 def shader_check_create_context(backend: str | None) -> "moderngl.Context":

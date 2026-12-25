@@ -36,6 +36,11 @@ ENCODER_ARGUMENT: str = "profile=DEFAULT"
 BENCHMARK_POINT: dict[str, Any] = {"map_mbps": 1.5}
 BENCHMARK_OUTPUT: str = f"Benchmark log.\n{json.dumps(BENCHMARK_POINT)}\n"
 
+JAVA_STUB: str = "java-stub.sh"
+JAVA_STUB_MARKER: str = "benchmark-failed-marker"
+JAVA_STUB_SCRIPT: str = f"#!/bin/sh\necho {JAVA_STUB_MARKER} >&2\nexit 1\n"
+JAVA_STUB_MODE: int = 0o755
+
 VMAF_MEAN: float = 90.0
 VMAF_MINIMUM: float = 80.0
 
@@ -61,6 +66,56 @@ class RateQualityTest(unittest.TestCase):
         point: dict[str, Any] = {**BENCHMARK_POINT, "encoder": ENCODER_ARGUMENT, **scores}
         expected: list[dict[str, Any]] = [{**point, "lambda": 0.5}, {**point, "lambda": 2.0}]
         self.assertEqual(expected, curve)
+
+    def test_should_show_the_standard_error_of_a_failed_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory)
+            java: Path = root / JAVA_STUB
+            java.write_text(JAVA_STUB_SCRIPT)
+            java.chmod(JAVA_STUB_MODE)
+            command: list[str] = [
+                sys.executable,
+                mcv2_tools.__file__,
+                PROGRAM,
+                *OPTIONS,
+                mcv2_tools.JAVA_OPTION,
+                str(java),
+                mcv2_tools.OUTPUT_OPTION,
+                str(root / CURVE_FILE),
+            ]
+            result: subprocess.CompletedProcess[str] = subprocess.run(command, capture_output=True, text=True)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(JAVA_STUB_MARKER, result.stderr)
+
+    def test_should_accept_exactly_the_requested_number_of_scores(self) -> None:
+        graphs: list[str]
+        result: tuple[Any, Any]
+        graphs, result = self.score([100.0, 50.0, 90.0], 3)
+        self.assertEqual((80.0, 50.0), result)
+        self.assertIn("shortest=1", graphs[0])
+
+    def test_should_refuse_more_or_fewer_scores_than_frames(self) -> None:
+        for scores in [[100.0] * 4, [100.0] * 2]:
+            with self.subTest(scores=len(scores)), self.assertRaisesRegex(RuntimeError, f"Got {len(scores)} libvmaf scores for 3 frames!"):
+                self.score(scores, 3)
+
+    def score(self, scores: list[float], frames: int) -> tuple[list[str], tuple[Any, Any]]:
+        graphs: list[str] = []
+
+        def write_log(command: list[str], **_: Any) -> None:
+            graph: str = command[command.index(mcv2_tools.FILTER_GRAPH_FLAG) + 1]
+            graphs.append(graph)
+            log: str = graph.split("log_path=")[1]
+            entries: list[dict[str, Any]] = [
+                {mcv2_tools.VMAF_METRICS_KEY: {mcv2_tools.VMAF_SCORE_KEY: score}} for score in scores
+            ]
+            Path(log).write_text(json.dumps({mcv2_tools.VMAF_FRAMES_KEY: entries}))
+
+        with patch.object(subprocess, "run", side_effect=write_log):
+            result: tuple[Any, Any] = mcv2_tools.rate_quality_vmaf("ffmpeg", "source.rgb", "decoded.rgb", 8, 8, frames, 5.0)
+
+        return graphs, result
 
     def run_rate_quality(self) -> tuple[list[Any], Any]:
         benchmark: subprocess.CompletedProcess[str] = subprocess.CompletedProcess([], 0, stdout=BENCHMARK_OUTPUT, stderr="")

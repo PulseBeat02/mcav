@@ -35,6 +35,7 @@ PROGRAM: str = "mcv2_tools.py"
 REFERENCE_NAME: str = "reference.rgb"
 CAPTURE_PREFIX: str = "capture-"
 CAPTURE_SUFFIX: str = ".png"
+EMPTY_FOLDER: str = "empty"
 
 SIDE: int = 8
 PICTURE_SHAPE: tuple[int, int, int] = (SIDE, SIDE, mcv2_reference.CHANNELS)
@@ -157,6 +158,22 @@ class CaptureCheckTest(unittest.TestCase):
     def test_should_exit_2_on_a_negative_top(self) -> None:
         status: str | int | None = self.run_capture_check_with_top(-1)
         self.assertEqual(2, status)
+
+    def test_should_exit_2_when_the_captures_folder_holds_no_screenshots(self) -> None:
+        picture: numpy.ndarray = numpy.full(PICTURE_SHAPE, FIRST_GRAY, numpy.uint8)
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory)
+            reference: Path = root / REFERENCE_NAME
+            reference.write_bytes(picture.tobytes())
+            captures: Path = root / EMPTY_FOLDER
+            captures.mkdir()
+            arguments: list[str] = [PROGRAM, str(reference), str(SIDE), str(SIDE), str(captures)]
+            errors: StringIO = StringIO()
+            with patch.object(sys, "argv", arguments), redirect_stderr(errors), self.assertRaises(SystemExit) as ended:
+                mcv2_tools.capture_check_main()
+
+            self.assertEqual(2, ended.exception.code)
+            self.assertIn(f"Captures folder {captures} holds no screenshots!", errors.getvalue())
 
     def run_capture_check(
         self,

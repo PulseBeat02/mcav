@@ -368,11 +368,39 @@ void run_assign(const level_kernels& level, const kernel_trial& trial, random_ge
   level.assign_(trial.source_.data(), trial.pixels_, colors.data(), result.bytes_.data());
 }
 
+void copy_first_row_over_rows(vector<int32_t>& block, const int32_t size) {
+  const vector<int32_t>::difference_type row_values = (vector<int32_t>::difference_type)size * CHANNELS;
+  for (int32_t row = 1; row < size; row++) {
+    std::copy_n(block.begin(), row_values, block.begin() + row * row_values);
+  }
+}
+
+void copy_first_pixel_over_rows(vector<int32_t>& block, const int32_t size) {
+  const vector<int32_t>::difference_type row_values = (vector<int32_t>::difference_type)size * CHANNELS;
+  for (int32_t row = 0; row < size; row++) {
+    const vector<int32_t>::iterator first_pixel = block.begin() + row * row_values;
+    for (int32_t column = 1; column < size; column++) {
+      std::copy_n(first_pixel, CHANNELS, first_pixel + column * CHANNELS);
+    }
+  }
+}
+
 void run_assign_pattern(const level_kernels& level, const kernel_trial& trial, random_generator& inputs,
                         kernel_result& result) {
   const vector<int32_t> colors = inputs.integers(ENDPOINT_CHANNELS, 0, MAXIMUM_CHANNEL);
+  vector<int32_t> block = trial.source_;
+  const bool held = inputs.range(0, 1) == 0;
+  if (held && inputs.range(0, 1) == 0) {
+    copy_first_row_over_rows(block, trial.size_);
+  } else if (held) {
+    copy_first_pixel_over_rows(block, trial.size_);
+  }
+
   result.bytes_.assign(trial.pixels_, 0);
-  result.measured_ = level.assign_pattern_(trial.source_.data(), trial.size_, colors.data(), result.bytes_.data());
+  result.measured_ = level.assign_pattern_(block.data(), trial.size_, colors.data(), result.bytes_.data());
+  if (held && result.measured_ != 1) {
+    report_difference("assign_pattern held", level, trial.index_);
+  }
 }
 
 void run_seeded(const level_kernels& level, const kernel_trial& trial, random_generator& inputs,

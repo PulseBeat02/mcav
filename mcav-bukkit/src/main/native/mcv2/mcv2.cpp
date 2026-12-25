@@ -219,9 +219,6 @@ struct scalar_int_vector {
   static scalar_int_vector maximum(const scalar_int_vector first, const scalar_int_vector second) {
     return {first.lanes_ > second.lanes_ ? first.lanes_ : second.lanes_};
   }
-  static scalar_int_vector absolute(const scalar_int_vector first) {
-    return {first.lanes_ < 0 ? wrapping_subtraction(0, first.lanes_) : first.lanes_};
-  }
 
   static scalar_int_vector less(const scalar_int_vector first, const scalar_int_vector second) {
     return {first.lanes_ < second.lanes_ ? TRUE_LANE : FALSE_LANE};
@@ -349,9 +346,6 @@ inline __m128i minimum_int(const __m128i first, const __m128i second) {
 inline __m128i maximum_int(const __m128i first, const __m128i second) {
   return _mm_max_epi32(first, second);
 }
-inline __m128i absolute_int(const __m128i first) {
-  return _mm_abs_epi32(first);
-}
 inline __m128i widen_unsigned_bytes(const __m128i bytes) {
   return _mm_cvtepu8_epi32(bytes);
 }
@@ -362,8 +356,6 @@ constexpr int32_t FIRST_LANE_BIT = 1;
 constexpr int32_t SECOND_LANE_BIT = 2;
 constexpr int32_t THIRD_LANE_BIT = 4;
 constexpr int32_t FOURTH_LANE_BIT = 8;
-
-constexpr int32_t SIGN_SHIFT = LANE_BITS - 1;
 
 template <int BLEND_MASK> inline __m128i blend_integer_lanes(const __m128i first, const __m128i second) {
   const __m128i mask = _mm_setr_epi32(
@@ -394,12 +386,6 @@ inline __m128i maximum_int(const __m128i first, const __m128i second) {
   const __m128i first_maximums = _mm_and_si128(greater, first);
   const __m128i second_maximums = _mm_andnot_si128(greater, second);
   return _mm_or_si128(first_maximums, second_maximums);
-}
-// Java Math.abs leaves Integer.MIN_VALUE negative.
-inline __m128i absolute_int(const __m128i first) {
-  const __m128i sign = _mm_srai_epi32(first, SIGN_SHIFT);
-  const __m128i flipped = _mm_xor_si128(first, sign);
-  return _mm_sub_epi32(flipped, sign);
 }
 inline __m128i widen_unsigned_bytes(const __m128i bytes) {
   const __m128i zero = _mm_setzero_si128();
@@ -479,9 +465,6 @@ struct int_vector {
   }
   static int_vector maximum(const int_vector first, const int_vector second) {
     return {maximum_int(first.lanes_, second.lanes_)};
-  }
-  static int_vector absolute(const int_vector first) {
-    return {absolute_int(first.lanes_)};
   }
   static int_vector less(const int_vector first, const int_vector second) {
     return {_mm_cmplt_epi32(first.lanes_, second.lanes_)};
@@ -682,9 +665,6 @@ struct int_vector {
   static int_vector maximum(const int_vector first, const int_vector second) {
     return {_mm256_max_epi32(first.lanes_, second.lanes_)};
   }
-  static int_vector absolute(const int_vector first) {
-    return {_mm256_abs_epi32(first.lanes_)};
-  }
   static int_vector less(const int_vector first, const int_vector second) {
     return {_mm256_cmpgt_epi32(second.lanes_, first.lanes_)};
   }
@@ -875,9 +855,6 @@ struct int_vector {
   }
   static int_vector maximum(const int_vector first, const int_vector second) {
     return {_mm512_max_epi32(first.lanes_, second.lanes_)};
-  }
-  static int_vector absolute(const int_vector first) {
-    return {_mm512_abs_epi32(first.lanes_)};
   }
   static int_vector less(const int_vector first, const int_vector second) {
     const __mmask16 less_mask = _mm512_cmplt_epi32_mask(first.lanes_, second.lanes_);
@@ -1079,9 +1056,6 @@ struct int_vector {
   static int_vector maximum(const int_vector first, const int_vector second) {
     return {vmaxq_s32(first.lanes_, second.lanes_)};
   }
-  static int_vector absolute(const int_vector first) {
-    return {vabsq_s32(first.lanes_)};
-  }
   static int_vector less(const int_vector first, const int_vector second) {
     const uint32x4_t less_mask = vcltq_s32(first.lanes_, second.lanes_);
     return {vreinterpretq_s32_u32(less_mask)};
@@ -1250,10 +1224,6 @@ struct int_vector {
   static int_vector maximum(const int_vector first, const int_vector second) {
     const svbool_t all_lanes = svptrue_b32();
     return {svmax_s32_x(all_lanes, first.lanes_, second.lanes_)};
-  }
-  static int_vector absolute(const int_vector first) {
-    const svbool_t all_lanes = svptrue_b32();
-    return {svabs_s32_x(all_lanes, first.lanes_)};
   }
   static int_vector less(const int_vector first, const int_vector second) {
     const svbool_t all_lanes = svptrue_b32();
@@ -1974,8 +1944,9 @@ void cluster(const int32_t* source, const int32_t size, int32_t* endpoints) {
     return;
   }
 
-  cluster_pixels(source, size, step, endpoints);
-  cluster_pixels(source, size, step, endpoints);
+  for (int32_t iteration = 0; iteration < CLUSTER_ITERATIONS; iteration++) {
+    cluster_pixels(source, size, step, endpoints);
+  }
 }
 
 void assign(const int32_t* source, const int32_t count, const int32_t* colors, int8_t* selectors) {
